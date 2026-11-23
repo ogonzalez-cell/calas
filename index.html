@@ -233,6 +233,8 @@ body.plan main,body.plan header .sub{display:none!important}
     <h2 id="h-log">Logbook I.S.R.</h2>
     <p class="note">El cuaderno de inmersiones del grupo: todos vemos las de todos. Lo que anotes (condiciones, visibilidad, mar de fondo) también sirve para que la app afine sus previsiones.</p>
     <div class="row"><div><label class="note" for="lb-who">Buceador</label><select id="lb-who"></select></div></div>
+    <div class="row" style="margin-top:10px;align-items:end;gap:8px"><div><label class="note" for="pr-pt">Parte rápido · cala</label><select id="pr-pt"></select></div><div><label class="note" for="pr-vis">Visibilidad (m)</label><input type="number" id="pr-vis" min="0" max="40" inputmode="numeric" style="max-width:90px"></div><div><button type="button" class="btn" id="pr-save">Enviar parte</button></div></div>
+    <p class="note" style="margin:2px 0 0">Solo la visibilidad que has visto hoy: así la app afina la previsión de esa cala.</p>
     <details class="adv" id="lb-new" style="margin-top:10px"><summary><b>Nueva inmersión</b></summary>
     <div class="row" style="margin-top:8px"><div><label class="note" for="lg-date">Día</label><input type="date" id="lg-date"></div><div><label class="note" for="lg-hour">Hora de entrada</label><input type="number" id="lg-hour" min="0" max="23" value="10"></div></div>
     <div class="row" style="margin-top:8px"><div><label class="note" for="lb-pt">Punto</label><select id="lb-pt"></select></div></div>
@@ -334,7 +336,7 @@ body.plan main,body.plan header .sub{display:none!important}
   </section>
 </div>
 <script>
-const APP_VERSION="2026-11-20f"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
+const APP_VERSION="2026-11-23a"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
 const HOURS=[7,8,9,10,11,12,13,16,20];
 const WAVE_MODELS=[["ecmwf_wam025","ECMWF"],["meteofrance_wave","Météo-France"],["ewam","DWD Europa"],["gwam","DWD global"],["ncep_gfswave025","NOAA GFS"]];
 const WIND_MODELS=[["ecmwf_ifs025","ECMWF"],["meteofrance_arome_france_hd","AROME 1,3 km"],["icon_eu","ICON-EU"],["meteofrance_arpege_europe","ARPEGE"],["gfs_seamless","GFS"]];
@@ -377,7 +379,9 @@ let api=store.get("calas3-api",{url:"",pin:""});if(!api.url){api.url=DEFAULT_API
 async function pedirPin(){const pin=prompt("PIN del grupo (servidor) para compartir inmersiones y planes (solo se pide una vez en este dispositivo):");if(!pin)return false;
   api={url:api.url||DEFAULT_API,pin:pin.trim()};store.set("calas3-api",api);await connect();
   if(serverOK){render();refreshAemet()}else alert("No se ha podido conectar. Revisa el PIN.");return serverOK}
-let logs=store.get("calas3-logs",[]);
+// un registro corregido se reenvía con el mismo id y una marca rev: se queda siempre la versión más reciente
+const dedupeLogs=L=>{const m=new Map();(L||[]).forEach(x=>{const k=x.id||Math.random();const o=m.get(k);if(!o||(x.rev||0)>=(o.rev||0))m.set(k,x)});return [...m.values()]};
+let logs=dedupeLogs(store.get("calas3-logs",[]));
 let pending=store.get("calas3-pending",[]);
 let serverOK=false;
 const API=()=>(api.url||"").replace(/\/+$/,"");
@@ -722,6 +726,16 @@ function riverFactor(p,date){if(!RIO)return null;let f=1;const why=[];
 // por el oleaje de las últimas 24 h (remueve el fondo) y por viento entrando; se ajusta con tus registros.
 function refSerie(D){return REF_WAVE.map(k=>D.wave[k]).find(Boolean)}
 function visBase(p){return p.vis||(p.tipo==="barco"?18:12)}
+// ---------- memoria del estado del mar en la zona: días de mar de más de 0,8 m en los 10 días anteriores (venga de donde venga) ----------
+const MEMM={};
+function memMarLoad(pid){const p=PUNTOS.find(x=>x.id===pid);if(!p)return Promise.resolve(false);const k="calas4-memmar-"+pid;let c=null;try{c=JSON.parse(localStorage.getItem(k)||"null")}catch(e){}
+  if(c&&Date.now()-c.f<12*3600e3){MEMM[pid]=c;return Promise.resolve(false)}if(MEMM[pid]&&MEMM[pid].ing)return Promise.resolve(false);MEMM[pid]={...(c||{}),ing:1};
+  return fetch(`https://marine-api.open-meteo.com/v1/marine?latitude=${p.lat}&longitude=${p.lon}&daily=wave_height_max&past_days=11&forecast_days=8&timezone=Europe%2FMadrid&cell_selection=sea`).then(r=>r.json()).then(j=>{const o={f:Date.now(),t:j.daily.time,h:j.daily.wave_height_max};MEMM[pid]=o;try{localStorage.setItem(k,JSON.stringify(o))}catch(e){}return true}).catch(()=>{MEMM[pid]=c;return false})}
+function memMar(pid,date){let m=MEMM[pid];if(!m){try{m=MEMM[pid]=JSON.parse(localStorage.getItem("calas4-memmar-"+pid)||"null")}catch(e){m=null}}if(!m||!m.t)return null;const i0=m.t.indexOf(date);if(i0<0)return null;
+  let E=0,n=0,hx=0;for(let k=1;k<=10;k++){const h=m.h[i0-k];if(h==null)continue;if(h>1){n++;hx=Math.max(hx,h)}E+=Math.max(0,h-0.8)*Math.pow(0.5,(k-1)/3)}return {E,n,hmax:hx}}
+// ---------- lo observado manda: el último registro de visibilidad en la cala (hasta 7 días antes) corrige la estimación, con peso que se apaga en ~4 días ----------
+function anclaReg(pid,iso){const t=Date.parse(iso);let best=null;for(const x of logs){if(x.cala!==pid||x.vis==null||!x.pred||!x.pred.visEst)continue;const tx=Date.parse(`${x.date}T${String(x.hour).padStart(2,"0")}:00`),dd=(t-tx)/864e5;if(dd<-0.05||dd>7)continue;if(!best||tx>best.tx)best={tx,dd,x}}
+  if(!best)return null;return {r:Math.max(0.35,Math.min(2.5,best.x.vis/best.x.pred.visEst)),w:Math.exp(-Math.max(0,best.dd)/4),by:best.x.by||"el grupo",vis:best.x.vis,date:best.x.date}}
 function visK(pid){
   const L=logs.filter(x=>x.cala===pid&&x.vis!=null&&x.pred&&x.pred.visEst);
   if(L.length<3)return {k:1,n:L.length};
@@ -748,9 +762,14 @@ function visEstim(p,D,i,dayIdx=0){
   const sf0=satFactor(p.id,dayIdx),hf=hrFactor(p.id,dayIdx),useHR=!!hf&&(!sf0||hf.s.hr.fecha>=sf0.s.diario.fecha),sf=useHR?null:sf0,fS=useHR?hf.f:(sf?sf.f:1),mf=modelFactor(p.id,D.times[i].slice(0,10)),fM=mf?mf.f:1;
   const rf=riverFactor(p,D.times[i].slice(0,10)),fRio=rf?rf.f:1;
   const mesI=D.times[i].slice(0,10),fE=Math.max(0.6,Math.min(1.4,Math.pow(climMed(p.id)/climMes(p.id,mesI),0.7))); // época del año
-  const K=visK(p.id).k,est=visBase(p)*fE*fR*fW*fV*fC*fS*fM*fRio*K,v=Math.max(1,Math.min(30,est));
+  const em=memMar(p.id,mesI),fMem=em?Math.exp(-(playa?0.3:0.15)*em.E):1,an=anclaReg(p.id,D.times[i]),fA=an?Math.pow(an.r,an.w):1;
+  const K=visK(p.id).k,est=visBase(p)*fE*fR*fW*fV*fC*fS*fM*fRio*fMem*fA*K,v=Math.max(1,Math.min(30,est));
+  // rango probable: amplio sin observaciones recientes; se estrecha con un registro de los últimos días
+  const rel=Math.max(0.2,0.45-(an?0.25*an.w:0)),lo=Math.max(1,Math.round(v*(1-rel))),hi=Math.max(lo+1,Math.round(v*(1+rel))),conf=an&&an.w>0.6?"media":an?"media-baja":"baja";
   const why=[];
   if(fE<0.92)why.push(`en ${MESES[+mesI.slice(5,7)-1]} el agua suele estar más turbia que la media del año`);else if(fE>1.08)why.push(`en ${MESES[+mesI.slice(5,7)-1]} el agua suele estar más limpia que la media del año`);
+  if(an)why.push(`registro de ${an.by} del ${an.date.slice(8)}/${an.date.slice(5,7)} (${an.vis} m) corrige la estimación (peso ${Math.round(an.w*100)} %)`);
+  if(em&&fMem<0.9)why.push(`${em.n} día${em.n===1?"":"s"} de mar removida en la zona en los últimos 10 (hasta ${em.hmax.toFixed(1)} m): el agua de la costa tarda días en limpiarse`);
   if(R>=3)why.push(`${Math.round(R)} mm de lluvia en los últimos días`);
   if(fW<0.9)why.push(`mar removida (${hmax.toFixed(1)} m${playa?" dentro de la cala":""} en las últimas 24 h)`);
   if(fV<1)why.push("viento entrando a la cala");
@@ -760,7 +779,7 @@ function visEstim(p,D,i,dayIdx=0){
   if(sf&&Math.abs(sf.raw-1)>=0.08)why.push(`satélite (${sf.s.diario.fecha.slice(8)}/${sf.s.diario.fecha.slice(5,7)}${sf.s.diario.km?`, a ~${sf.s.diario.km} km mar adentro`:""}): agua ${sf.raw<1?"más turbia":"más clara"} de lo normal en ${MESES[+sf.s.diario.fecha.slice(5,7)-1]}`);
   else if(sf)why.push(`satélite (${sf.s.diario.fecha.slice(8)}/${sf.s.diario.fecha.slice(5,7)}${sf.s.diario.km?`, a ~${sf.s.diario.km} km mar adentro`:""}): transparencia normal`);
   if(mf)why.push(mf.f<0.95?`el modelo de Copernicus prevé agua de fondo más turbia (kd ${mf.kd.toFixed(3)})`:mf.f>1.05?`el modelo de Copernicus prevé agua de fondo muy limpia (kd ${mf.kd.toFixed(3)})`:`agua de fondo limpia según el modelo de Copernicus`);
-  const vr=Math.round(v);return {v,cat:vr>=12?0:vr>=6?1:2,txt:vr>=12?"buena":vr>=6?"media":"mala",why,raw:est/K};
+  const vr=Math.round(v);return {v,lo,hi,conf,cat:vr>=12?0:vr>=6?1:2,txt:vr>=12?"buena":vr>=6?"media":"mala",why,raw:est/(K*fA)};
 }
 const nameOf=k=>(WAVE_MODELS.find(x=>x[0]===k)||WIND_MODELS.find(x=>x[0]===k)||[k,k])[1];
 
@@ -1128,7 +1147,7 @@ function windyGrid(D,idx,start){
   row("Periodo<br><small>s</small>",(c,r)=>{const ts=r.per.map(x=>x.t).filter(t=>t>0).sort((a,b)=>a-b),T=ts.length?ts[Math.floor(ts.length/2)]:0;return td(c,T?T.toFixed(1):"",T?`background:${wSc(T,SC_P)}`:"")});
   if(pl)row("Mar de fondo",(c,r)=>td(c,r.rch?`<span class="rch r${r.rch.lv}" title="Mar de fondo ${RECH_TXT[r.rch.lv]}">${RCH_SVG}</span>`:""));
   if(CORR[cur.id])row(`Corriente<br><small>${CORR[cur.id].ref} · nudos</small>`,c=>{const o=corrGet(cur.id,D.times[c.i]);return o?td(c,`${wArr((o.ref.d+180)%360)} ${o.ref.kn.toFixed(1).replace(".",",")}`,`background:${corrCol(o.ref.kn)}`):td(c,"·")});
-  row("Visib.<br><small>m</small>",c=>{const ve=visEstim(cur,D,c.i,c.day);return td(c,ve?"~"+Math.round(ve.v):"",ve?`background:${ve.v>=15?"#d4f0ec":ve.v>=8?"#edf1df":"#efe0cd"}`:"")});
+  row("Visib.<br><small>m</small>",c=>{const ve=visEstim(cur,D,c.i,c.day);return td(c,ve?`${ve.lo}–${ve.hi}`:"",ve?`background:${ve.v>=15?"#d4f0ec":ve.v>=8?"#edf1df":"#efe0cd"}`:"")});
   return h+"</tbody>"}
 function render(){
   tabs();controls();
@@ -1139,7 +1158,7 @@ function render(){
     (AEMET_KEY_BAD?` <b style="color:var(--stop)">⚠️ La clave de AEMET ha caducado o no es válida.</b> Pide una nueva gratis en opendata.aemet.es y cámbiala en Cloudflare → Workers → buceo-api → Settings → Variables.`:"")+(A?` AEMET: ${esc(A.nombre)}.`:API()?(cur.aemet?(AEMET_KEY_BAD?"":" AEMET sin datos ahora."):" Sin playa AEMET asignada."):" Conecta el servidor en «Conexión» para ver AEMET y sincronizar.")+(pending.length?` ${pending.length} registro(s) pendientes de subir. <button class="btn ghost" id="upnow" style="padding:2px 9px;font-size:13px">Subir ahora</button>`:"");
   if($("upnow"))$("upnow").onclick=async()=>{if(serverOK){await flushPending();render()}else await pedirPin()};
   const idx=gridIdx(D),start=new Date(D.today+"T12:00:00");vistaBtn();
-  {const id0=cur.id;tempLoad(id0,idx.map(i=>D.times[i])).then(ch=>{if(ch&&cur.id===id0)render()}).catch(()=>{})} // temperatura por profundidad
+  {const id0=cur.id;tempLoad(id0,idx.map(i=>D.times[i])).then(ch=>{if(ch&&cur.id===id0)render()}).catch(()=>{});memMarLoad(id0).then(ch=>{if(ch&&cur.id===id0)render()}).catch(()=>{})} // temperatura por profundidad y memoria del mar
   if(CORR[cur.id]){const id0=cur.id,ft=D.times[sel??firstFut(D,idx)];corrLoad(id0,[ft]).then(ch=>{if(ch&&cur.id===id0)render();return corrLoad(id0,idx.map(i=>D.times[i]))}).then(ch=>{if(ch&&cur.id===id0)render()})} // primero la hora que se mira (10 peticiones, 1-2 s), luego el resto
   if(true){const wr=$("grid").parentNode,sl=wr.scrollLeft;$("grid").className="wg";$("grid").innerHTML=windyGrid(D,idx,start);wr.scrollLeft=sl;
     $("grid").querySelectorAll("td[data-i]").forEach(b=>b.onclick=()=>{sel=+b.dataset.i;selDay=+b.dataset.day;render()});detail(D,idx);renderLogs();return}
@@ -1208,7 +1227,7 @@ function detail(D,idx){
    ${(()=>{const w=D.wx?wxInfo(D.wx.code[i],D.wx.day[i]):null;return w?`<dt>Tiempo</dt><dd>${w.i} ${w.t}${D.wx.temp[i]!=null?` · ${Math.round(D.wx.temp[i])} °C`:""}</dd>`:""})()}
    <dt>Temperatura del agua</dt><dd>${D.sst[i]!=null?D.sst[i].toFixed(1)+" °C":"–"}</dd>
    <dt>Lluvia 48 h previas</dt><dd>${Math.round(r48)} mm</dd>
-   ${(()=>{const ve=visEstim(cur,D,i,day);if(!ve)return "";const S=SAT[cur.id];const K=visK(cur.id);return `<dt>Visibilidad estimada</dt><dd><strong>~${Math.round(ve.v)} m</strong> (${ve.txt})${ve.why.length?" · "+esc(ve.why.join(", ")):""}${K.n>=3?` · ajustada con ${K.n} registros`:""}</dd>${S?`<dt>Copernicus</dt><dd>${S.diario?`KD490 ${S.diario.kd.toFixed(3)} m⁻¹ el ${S.diario.fecha.slice(8)}/${S.diario.fecha.slice(5,7)}`:"sin dato reciente (nubes)"}${` · normal en ${MESES[+date.slice(5,7)-1]}: ${climMes(cur.id,date).toFixed(3)}`}${S.modelo&&S.modelo[date]?` · previsión del modelo para este día: ${S.modelo[date].toFixed(3)}`:""}${kdBar(climMes(cur.id,date),[S.diario?{v:S.diario.kd,k:"s",l:`Satélite (medido el ${S.diario.fecha.slice(8)}/${S.diario.fecha.slice(5,7)})`}:null,S.modelo&&S.modelo[date]?{v:S.modelo[date],k:"p",l:"Previsión del modelo para este día"}:null].filter(Boolean))}</dd>`:""}`})()}
+   ${(()=>{const ve=visEstim(cur,D,i,day);if(!ve)return "";const S=SAT[cur.id];const K=visK(cur.id);return `<dt>Visibilidad estimada</dt><dd><strong>${ve.lo}–${ve.hi} m</strong> (${ve.txt}, confianza ${ve.conf})${ve.why.length?" · "+esc(ve.why.join(", ")):""}${K.n>=3?` · ajustada con ${K.n} registros`:""}</dd>${S?`<dt>Copernicus</dt><dd>${S.diario?`KD490 ${S.diario.kd.toFixed(3)} m⁻¹ el ${S.diario.fecha.slice(8)}/${S.diario.fecha.slice(5,7)}`:"sin dato reciente (nubes)"}${` · normal en ${MESES[+date.slice(5,7)-1]}: ${climMes(cur.id,date).toFixed(3)}`}${S.modelo&&S.modelo[date]?` · previsión del modelo para este día: ${S.modelo[date].toFixed(3)}`:""}${kdBar(climMes(cur.id,date),[S.diario?{v:S.diario.kd,k:"s",l:`Satélite (medido el ${S.diario.fecha.slice(8)}/${S.diario.fecha.slice(5,7)})`}:null,S.modelo&&S.modelo[date]?{v:S.modelo[date],k:"p",l:"Previsión del modelo para este día"}:null].filter(Boolean))}</dd>`:""}`})()}
    <dt>Acuerdo entre modelos</dt><dd><strong>${r.agree} de ${r.n}</strong> · confianza ${Math.round(r.conf*100)} %</dd>
   </dl>
   <ul class="reasons">${r.why.map(([l,t])=>`<li style="color:${["var(--go)","#A97A00","var(--stop)"][l]}">${t}</li>`).join("")}${a&&a.lv!=null&&a.lv>r.lv?`<li>AEMET da oleaje ${esc(a.txt)} para esta franja.</li>`:""}</ul>
@@ -1222,7 +1241,7 @@ let lbWho=store.get("calas4-diver",""),lbN=30;
 const LB_GRUPO=["Carlos","Juan Antonio","Juanito","Leo","Oliver"]; // miembros del I.S.R.; los invitados se añaden con «Añadir nombre»
 const lbNames=()=>[...new Set(LB_GRUPO.concat(logs.flatMap(x=>[x.by,...(x.lb&&x.lb.buddies||[]),x.lb&&x.lb.guide])).concat(lbWho).filter(Boolean).map(x=>x.trim()))].sort((a,b)=>(LB_GRUPO.includes(b)-LB_GRUPO.includes(a))||a.localeCompare(b,"es"));
 const ptName=id=>{const p=PUNTOS.find(q=>q.id===id);return p?p.name:id};
-function lbFill(){const n=lbNames();$("lb-who").innerHTML=`<option value="">— Elige tu nombre —</option>`+n.map(x=>`<option${x===lbWho?" selected":""}>${esc(x)}</option>`).join("")+`<option value="+">➕ Añadir nombre…</option>`;
+function lbFill(){const n=lbNames();{const pv=$("pr-pt").value||cur.id;$("pr-pt").innerHTML=PUNTOS.map(p=>`<option value="${p.id}"${p.id===pv?" selected":""}>${esc(p.name)}</option>`).join("")}$("lb-who").innerHTML=`<option value="">— Elige tu nombre —</option>`+n.map(x=>`<option${x===lbWho?" selected":""}>${esc(x)}</option>`).join("")+`<option value="+">➕ Añadir nombre…</option>`;
   $("lb-names").innerHTML=n.map(x=>`<option value="${esc(x)}">`).join("");
   // compañeros: botones con los nombres del grupo (sin uno mismo), se marcan tocando
   const on=new Set([...$("lb-buddies").querySelectorAll('button[aria-pressed="true"]')].map(b=>b.dataset.n));
@@ -1251,11 +1270,17 @@ function renderLogs(){
     if(b.tank&&b.pIn&&b.pOut!=null&&b.dur&&b.maxd){const amb=1+b.maxd*0.6/10;sac=` · consumo ~${Math.round((b.pIn-b.pOut)*b.tank/b.dur/amb)} L/min`} // con 60 % de la máxima como profundidad media
     const eq=b.tank?`${b.tank} L ${gas}${b.pIn?` · ${b.pIn}→${b.pOut??"?"} bar`:""}${sac}`:"";
     const gente=[b.buddy&&`con ${esc(b.buddy)}`,b.guide&&`guía ${esc(b.guide)}`].filter(Boolean).join(" · ");
-    return `<li><b>${x.date.slice(8)}/${x.date.slice(5,7)}/${x.date.slice(2,4)} ${x.hour}:00 · ${esc(ptName(x.cala))}</b>${x.by?` · ${esc(x.by)}`:""}<br><span class="note">${["Fácil","Con dificultad","No se pudo"][x.out]??""}${p.length?" · "+p.join(" · "):""}${eq?"<br>"+eq:""}${gente?"<br>"+gente:""}${b.notes?"<br>"+esc(b.notes):""}</span>${cmIds.has(x.id)?`<br><span class="note">📝 ${esc(x.by)} te ha apuntado en esta inmersión.</span> <button type="button" class="btn ghost lb-add" data-id="${x.id}" style="padding:3px 10px;font-size:12px">Añadir mis datos</button>`:""}${x.ref?`<br><span class="note">↔ misma inmersión que ${esc((logs.find(y=>y.id===x.ref)||{}).by||"otro buceador")}</span>`:""}</li>`}).join("")||`<li class="note">Aún no hay inmersiones registradas.</li>`;
+    return `<li><b>${x.date.slice(8)}/${x.date.slice(5,7)}/${x.date.slice(2,4)} ${x.hour}:00 · ${esc(ptName(x.cala))}</b>${x.by?` · ${esc(x.by)}`:""}<br><span class="note">${["Fácil","Con dificultad","No se pudo"][x.out]??""}${p.length?" · "+p.join(" · "):""}${eq?"<br>"+eq:""}${gente?"<br>"+gente:""}${b.notes?"<br>"+esc(b.notes):""}</span>${cmIds.has(x.id)?`<br><span class="note">📝 ${esc(x.by)} te ha apuntado en esta inmersión.</span> <button type="button" class="btn ghost lb-add" data-id="${x.id}" style="padding:3px 10px;font-size:12px">Añadir mis datos</button>`:""}${x.ref?`<br><span class="note">↔ misma inmersión que ${esc((logs.find(y=>y.id===x.ref)||{}).by||"otro buceador")}</span>`:""}${lbWho&&x.by===lbWho?` <button type="button" class="btn ghost lb-ed" data-id="${x.id}" style="padding:2px 9px;font-size:12px">✏️ Corregir</button>`:""}</li>`}).join("")||`<li class="note">Aún no hay inmersiones registradas.</li>`;
   $("lb-more").hidden=L.length<=lbN;
   $("lg-list").querySelectorAll(".lb-add").forEach(bt=>bt.onclick=()=>lbCompletar(bt.dataset.id));
+  $("lg-list").querySelectorAll(".lb-ed").forEach(bt=>bt.onclick=()=>lbEditar(bt.dataset.id));
 }
 // rellena el formulario con lo común de la inmersión de un compañero: solo falta lo tuyo (profundidad, tiempo, botella, presiones)
+// corregir un registro propio: se rellena el formulario y al guardar se reenvía con el mismo id
+function lbEditar(id){const x=logs.find(y=>y.id===id);if(!x)return;const b=x.lb||{};lbCompletar(id);window._lbRef=null;window._lbEdit=id;
+  const st=(k,v)=>{$(k).value=v??""};st("lg-hour",x.hour);st("lb-maxd",b.maxd);st("lb-dur",b.dur);st("lb-tank",b.tank??"");if(b.gas)$("lb-gas").value=b.gas;st("lb-pin",b.pIn);st("lb-pout",b.pOut);st("lb-notes",b.notes);
+  $("lb-buddies").querySelectorAll("button").forEach(bt=>bt.setAttribute("aria-pressed",String((b.buddies||[]).includes(bt.dataset.n))));
+  $("lg-msg").textContent=`Corrigiendo tu registro del ${x.date.slice(8)}/${x.date.slice(5,7)}: cambia lo que haga falta y pulsa Guardar.`}
 function lbCompletar(id){const x=logs.find(y=>y.id===id);if(!x)return;const b=x.lb||{};window._lbRef=id;$("lb-new").open=true;
   $("lb-pt").value=x.cala;$("lg-date").value=x.date;$("lg-hour").value=x.hour;$("lg-out").value=x.out??0;$("lg-vis").value=x.vis??"";$("lb-temp").value=b.temp??"";$("lb-cur").value=b.cur??"";$("lg-rech").value=x.rech??"";
   const quienes=[x.by,...(b.buddies||[])].filter(n=>n&&n!==lbWho);$("lb-buddies").querySelectorAll("button").forEach(bt=>bt.setAttribute("aria-pressed",String(quienes.includes(bt.dataset.n))));
@@ -1271,13 +1296,19 @@ $("lg-save").onclick=()=>{
   if(D){let best=-1,bd=1e9;D.times.forEach((t,i)=>{if(t.slice(0,10)===date){const d=Math.abs(+t.slice(11,13)-hour);if(d<bd){bd=d;best=i}}});
     if(best>=0&&bd<=3){const K=learnedK(cala).k,r=evalAt(P,best,0);if(r){const ve=visEstim(P,D,best);pred={h:r.bl.h,he:r.bl.he!=null?r.bl.he/K:null,hb:r.ref.hb!=null?r.ref.hb:null,wl:r.we.l,m:r.ref.m,visEst:ve?ve.raw:null,r2:r.rch?r.rch.r2:null}}}}
   const lb={maxd:num("lb-maxd"),dur:num("lb-dur"),temp:num("lb-temp"),cur:$("lb-cur").value===""?null:+$("lb-cur").value,tank:num("lb-tank"),gas:$("lb-gas").value,pIn:num("lb-pin"),pOut:num("lb-pout"),buddies:[...$("lb-buddies").querySelectorAll('button[aria-pressed="true"]')].map(b=>b.dataset.n),buddy:[...$("lb-buddies").querySelectorAll('button[aria-pressed="true"]')].map(b=>b.dataset.n).join(", ")||null,guide:$("lb-guide").value&&$("lb-guide").value!=="+"?$("lb-guide").value:null,notes:txt("lb-notes")};
-  const ref=window._lbRef||null;window._lbRef=null;const entry={id:newId(),by:lbWho,cala,date,hour,out,vis,rech,pred:ref?null:pred,lb,ref}; // la copia de un compañero no cuenta dos veces para el ajuste
-  logs.push(entry);store.set("calas3-logs",logs);
+  const ref=window._lbRef||null;window._lbRef=null;const eid=window._lbEdit||null;window._lbEdit=null;const prev=eid?logs.find(x=>x.id===eid):null;
+  const entry={id:eid||newId(),by:lbWho,cala,date,hour,out,vis,rech,pred:prev?prev.pred:(ref?null:pred),lb,ref:prev?prev.ref:ref}; // la copia de un compañero no cuenta dos veces para el ajuste
+  if(prev)entry.rev=Date.now();logs=logs.filter(x=>x.id!==entry.id);logs.push(entry);store.set("calas3-logs",logs);
   srv("/logs",{method:"POST",body:JSON.stringify(entry)}).catch(async()=>{pending.push(entry);store.set("calas3-pending",pending);render();if(!serverOK)await pedirPin()});
   ["lb-maxd","lb-dur","lg-vis","lb-temp","lb-pin","lb-pout","lb-notes"].forEach(id=>$(id).value="");$("lb-buddies").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed","false"));$("lb-guide").value="";$("lb-new").open=false;
-  $("lg-msg").textContent="Inmersión guardada en el logbook del grupo."+(pred?"":" (Sin previsión de ese momento: no cuenta para el ajuste.)");
+  $("lg-msg").textContent=(prev?"Registro corregido.":"Inmersión guardada en el logbook del grupo.")+(entry.pred?"":" (Sin previsión de ese momento: no cuenta para el ajuste.)");
   renderLogs();render();
 };
+// parte rápido: cala + visibilidad de hoy, con la hora actual
+$("pr-save").onclick=()=>{if(!lbWho){$("lg-msg").textContent="Elige primero tu nombre en «Buceador».";return}const v=$("pr-vis").value;if(v===""){$("lg-msg").textContent="Pon la visibilidad en metros.";return}
+  window._lbRef=null;window._lbEdit=null;$("lb-pt").value=$("pr-pt").value;$("lg-date").value=new Date().toLocaleDateString("sv-SE");$("lg-hour").value=new Date().getHours();$("lg-vis").value=v;$("lg-out").value="0";$("lb-cur").value="";$("lg-rech").value="";
+  ["lb-maxd","lb-dur","lb-temp","lb-pin","lb-pout","lb-notes"].forEach(k=>$(k).value="");$("lb-tank").value="";$("lb-buddies").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed","false"));$("lb-guide").value="";
+  $("lg-save").click();$("pr-vis").value="";$("lg-msg").textContent="Parte enviado: gracias, la previsión de esa cala ya lo tiene en cuenta."};
 $("lg-export").onclick=()=>{const b=new Blob([JSON.stringify({puntos:PUNTOS,logs},null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="registros-inmersiones.json";a.click()};
 $("lg-import").onchange=async e=>{try{const j=JSON.parse(await e.target.files[0].text());if(Array.isArray(j.logs)){j.logs.forEach(x=>{if(!x.id)x.id=newId();if(!logs.some(l=>l.id===x.id)){logs.push(x);pending.push(x)}});store.set("calas3-logs",logs);store.set("calas3-pending",pending);flushPending()}$("lg-msg").textContent=`Importados. Total: ${logs.length} registros.`;render()}catch(err){$("lg-msg").textContent="El archivo no es un export válido de esta app."}};
 
@@ -1319,7 +1350,7 @@ async function connect(){
     const remote=await srv("/logs");
     const ids=new Set(remote.map(x=>x.id));logs.forEach(x=>{if(x.id&&!ids.has(x.id)&&!pending.some(p=>p.id===x.id))pending.push(x)});
     serverOK=true;await flushPending();
-    logs=await srv("/logs");store.set("calas3-logs",logs);
+    logs=dedupeLogs(await srv("/logs"));store.set("calas3-logs",logs);
     const rc=await srv("/config");
     try{if(rc&&rc.cam&&window.__camSync)window.__camSync(rc.cam)}catch(e){}
     {const rp=rc&&Array.isArray(rc.planes)?rc.planes:[];if(rc&&Array.isArray(rc.planes))window.__cfgPlanes=rc.planes;try{window.__planesSync&&window.__planesSync(rp)}catch(e){}}
