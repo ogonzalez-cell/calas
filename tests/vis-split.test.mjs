@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";import fs from "node:fs";
 const html=fs.readFileSync("index.html","utf8");
 const fn=html.match(/function visSplit[\s\S]*?\n}\nfunction visEstim/)[0].replace(/\nfunction visEstim$/,"");
-const refSerie=D=>D.wave, exposure=()=>1;
+const refSerie=D=>D.wave, exposure=()=>1, sustratoK=()=>1, SUSTRATO={};
 const visSplit=eval(fn+"; visSplit");
 const mk=(rain,h)=>({precip:Array(100).fill(rain),wave:{h:Array(100).fill(h),d:Array(100).fill(90)}});
 const p={tipo:"playa",orient:90},ve={v:15};

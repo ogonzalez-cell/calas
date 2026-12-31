@@ -337,7 +337,7 @@ body.plan main,body.plan header .sub{display:none!important}
   </section>
 </div>
 <script>
-const APP_VERSION="2026-12-31e"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
+const APP_VERSION="2026-12-31f"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
 const HOURS=[7,8,9,10,11,12,13,16,20];
 const WAVE_MODELS=[["ecmwf_wam025","ECMWF"],["meteofrance_wave","Météo-France"],["ewam","DWD Europa"],["gwam","DWD global"],["ncep_gfswave025","NOAA GFS"]];
 const WIND_MODELS=[["ecmwf_ifs025","ECMWF"],["meteofrance_arome_france_hd","AROME 1,3 km"],["icon_eu","ICON-EU"],["meteofrance_arpege_europe","ARPEGE"],["gfs_seamless","GFS"]];
@@ -405,7 +405,7 @@ async function loadOpenMeteo(p){
   const [m,w,s,x]=await Promise.all([
     get(`https://marine-api.open-meteo.com/v1/marine?${base}&cell_selection=sea&hourly=wave_height,wave_period,wave_direction&models=${WAVE_MODELS.map(x=>x[0]).join(",")}`),
     get(`https://api.open-meteo.com/v1/forecast?${base}&hourly=wind_speed_10m,wind_gusts_10m,wind_direction_10m,precipitation&models=${WIND_MODELS.map(x=>x[0]).join(",")}`),
-    get(`https://marine-api.open-meteo.com/v1/marine?${base}&cell_selection=sea&hourly=sea_surface_temperature`).catch(()=>null),
+    get(`https://marine-api.open-meteo.com/v1/marine?${base}&cell_selection=sea&hourly=sea_surface_temperature,sea_level_height_msl`).catch(()=>null),
     get(`https://api.open-meteo.com/v1/forecast?${base}&hourly=weather_code,temperature_2m,is_day`).catch(()=>null)
   ]);
   const CV=["swell_wave_height","swell_wave_period","swell_wave_direction","wind_wave_height","wind_wave_period","wind_wave_direction"],CV2=["secondary_swell_wave_height","secondary_swell_wave_period","secondary_swell_wave_direction"];
@@ -420,10 +420,15 @@ async function loadOpenMeteo(p){
   WAVE_MODELS.forEach(([k])=>{const h=pick(H,"wave_height",k);if(h&&h.some(v=>v!=null))wave[k]={h,t:pick(H,"wave_period",k)||[],d:pick(H,"wave_direction",k)||[]}});
   WIND_MODELS.forEach(([k])=>{const sp=pick(W,"wind_speed_10m",k);if(sp&&sp.some(v=>v!=null))wind[k]={w:sp,g:pick(W,"wind_gusts_10m",k)||[],d:pick(W,"wind_direction_10m",k)||[]}});
   const sst=s&&s.hourly&&s.hourly.sea_surface_temperature?s.hourly.sea_surface_temperature:times.map(()=>null);
+  // Nivel del mar (marea + presión) de Open-Meteo: resolución ~8 km y precisión costera
+  // limitada, así que solo se usa su anomalía respecto a la media de la serie, acotada a
+  // ±0,3 m, para elegir la pendiente de rompiente del transecto. Sin dato: rango = incertidumbre.
+  let sea=times.map(()=>null);
+  if(s&&s.hourly&&s.hourly.sea_level_height_msl&&s.hourly.time){const ix={};s.hourly.time.forEach((t,k)=>ix[t]=k);const raw=times.map(t=>ix[t]!=null?s.hourly.sea_level_height_msl[ix[t]]:null);const vals=raw.filter(v=>v!=null);if(vals.length>24){const mu=vals.reduce((a,b)=>a+b,0)/vals.length;sea=raw.map(v=>v==null?null:Math.max(-0.3,Math.min(0.3,v-mu)))}}
   const pKeys=Object.keys(W).filter(k=>k.startsWith("precipitation"));
   const precip=W.time.map((_,i)=>median(pKeys.map(k=>W[k][i])));
   let wx=null;if(x&&x.hourly&&x.hourly.weather_code){const ix={};x.hourly.time.forEach((t,k)=>ix[t]=k);const g=a=>times.map(t=>ix[t]!=null&&a?a[ix[t]]:null);wx={code:g(x.hourly.weather_code),temp:g(x.hourly.temperature_2m),day:g(x.hourly.is_day)}}
-  return {times,wave,wind,sst,precip,comp,wx,today:times[72].slice(0,10),live:true};
+  return {times,wave,wind,sst,sea,precip,comp,wx,today:times[72].slice(0,10),live:true};
 }
 // true si AEMET rechaza la clave (caducada o no válida): se avisa en la app para renovarla
 let AEMET_KEY_BAD=false;
@@ -473,7 +478,7 @@ async function perfilCosta(lat,lon){
   if(!r.ok)throw new Error("overpass "+r.status);
   const j=await r.json();return perfilDesdeCosta(j.elements.map(w=>w.geometry.map(p=>[p.lat,p.lon])),lat,lon);
 }
-function exposure(dir,p,T){if(p.prof)return Math.max(0.03,kProf(p.prof,dir,T&&T>=8?25:10));const d=angDiff(dir,p.orient),a=p.aper;let f;if(d<=a)f=1-0.4*(d/a)**2;else if(d<=a+60)f=0.6-0.45*((d-a)/60);else f=0.12;
+function exposure(dir,p,T){if(p.prof)return Math.max(0.03,Math.min(1.05,kProf(p.prof,dir,T&&T>=8?25:10)*difraccion(p,T)));const d=angDiff(dir,p.orient),a=p.aper;let f;if(d<=a)f=1-0.4*(d/a)**2;else if(d<=a+60)f=0.6-0.45*((d-a)/60);else f=0.12;
   if(T&&T>=7&&d<=a+100)f=Math.max(f,Math.min(0.4,0.2+0.04*(T-7))); // el mar tendido largo rodea las puntas
   return f}
 const breaker=(H,T)=>H<0.05||!T?0:0.39*Math.pow(9.81,0.2)*Math.pow(T*H*H,0.4);
@@ -514,6 +519,45 @@ const PENDIENTE={tossa:0.33,sfg:0.17,blanes:0.17,begur:0.14,vedell:0.05};
 // medida de 5 perfiles y acotada a ±20 % de ella: alimenta el modelo sin saltos de color.
 const TRANSECTO={"sfg":{"pend":0.166,"pendRango":[0.167,0.166],"boca60":-9.27},"tossa":{"pend":0.346,"pendRango":[0.384,0.31],"boca60":-6.55},"begur":{"pend":0.125,"pendRango":[0.133,0.106],"boca60":-5.25},"blanes":{"pend":0.185,"pendRango":[0.192,0.164],"boca60":-4.99},"vedell":{"pend":0.054,"pendRango":[0.056,0.052],"boca60":-4.45}};
 const pendienteLocal=(pid,base)=>{const t=TRANSECTO[pid];if(!t||!t.pend)return base;const mezcla=(base+t.pend)/2;return Math.max(base*0.8,Math.min(base*1.2,mezcla))};
+// Geometría de la boca (31-12-2026, aprobado por Oliver): difracción/abri­go con anchura
+// angular efectiva (aper, del perfil OSM) y profundidad a 60 m del transecto ICGC.
+// Mar tendido largo (longitud de onda comparable a la boca) difracta hacia la sombra en
+// bocas estrechas y profundas: entra algo más de lo que dice el perfil angular. Mar de
+// viento corto en boca estrecha y somera se atenúa antes de la orilla. Factor acotado
+// 0,92-1,08 y solo en puntos de costa con transecto; sin periodo, neutro.
+function difraccion(p,T){
+  const t=TRANSECTO[p.id];if(!t||!T||p.tipo!=="playa")return 1;
+  const estrecha=Math.max(0,Math.min(1,(60-(p.aper??60))/50)); // Sa Tuna ±10° -> 1; Mar Menuda ±60° -> 0
+  const prof=Math.abs(t.boca60||6),somera=Math.max(-1,Math.min(1,(7-prof)/3)); // Vedell 4,45 m -> 0,85; Port Salvi 9,27 m -> -0,76
+  const largo=Math.max(0,Math.min(1,(T-5)/5)); // 5 s -> 0; 10 s -> 1
+  const profK=Math.max(0,Math.min(1,(prof-4)/5)); // boca más profunda: el mar largo llega y difracta; somera: rompe antes
+  const f=1+0.08*estrecha*largo*profK-0.06*estrecha*(1-largo)*Math.max(0,somera);
+  return Math.max(0.92,Math.min(1.08,f));
+}
+// Pendiente de rompiente según nivel del mar: interpola el rango del transecto
+// (-0,3/0/+0,3 m). Sin nivel fiable devuelve null y el rango ensancha la incertidumbre.
+function pendienteNivel(pid,nivel){
+  const t=TRANSECTO[pid];if(!t||!t.pend||nivel==null||!isFinite(nivel))return null;
+  const [pm,pp]=t.pendRango,x=Math.max(-0.3,Math.min(0.3,nivel));
+  return x<0?t.pend+(pm-t.pend)*(-x/0.3):t.pend+(pp-t.pend)*(x/0.3);
+}
+// Salidas alternativas: sin base verificable en código/datos para ningún punto (la
+// Banyera es la entrada de Mar Menuda, no una salida alternativa documentada). Campo
+// preparado: {nombre,k} con k<1 si salir por ahí es más fácil; null = no inventar.
+const SALIDA_ALT={sfg:null,tossa:null,begur:null,blanes:null,vedell:null};
+// Sustrato por cala: existe el Mapa de hàbitats del fons marí de la Generalitat (Hipermapa,
+// hasta 50 m), pero sin acceso verificable por punto hoy; no se inventa. Campo preparado
+// para rellenarlo con esa cartografía o el conocimiento del grupo. Factor neutro si null:
+// arena enturbia más y tarda en posarse; posidonia/roca, menos.
+const SUSTRATO={sfg:null,tossa:null,begur:null,blanes:null,vedell:null,boreas:null,ullastres:null};
+const sustratoK=pid=>({arena:1.25,posidonia:0.7,roca:0.85}[SUSTRATO[pid]]??1);
+function geoInfo(p,T,nivel){
+  const t=TRANSECTO[p.id]||null;
+  return {aper:p.aper??null,boca60:t?t.boca60:null,difr:+difraccion(p,T).toFixed(3),
+    nivelMar:nivel==null?null:+nivel.toFixed(2),pendRango:t?t.pendRango:null,
+    pendNivel:(()=>{const v=pendienteNivel(p.id,nivel);return v==null?null:+v.toFixed(3)})(),
+    salidaAlt:SALIDA_ALT[p.id]??null,sustrato:SUSTRATO[p.id]??null};
+}
 // Acceso a la cala: con rocas o mal acceso, el mismo mar de fondo es mucho más peligroso (Port Salvi)
 const ACCESO_DEF={sfg:"dificil"},ACCESO_K={facil:0.8,normal:1,dificil:2.5};
 const acceso=p=>p.acceso||ACCESO_DEF[p.id]||"normal";
@@ -533,14 +577,18 @@ function rechupePoza(p,r){const M=(r.per||[]).filter(x=>x.h!=null);if(!M.length)
   const w=t=>Math.max(0,Math.min(1,((t||0)-4.8)/1)),E=M.reduce((a,x)=>a+x.h*w(x.t),0)/M.length,T=Math.max(...M.map(x=>x.t||0));
   const lv=E>=0.5?2:E>=0.12?1:0;return {pool:true,r2:E,rv:E,E,lv,T,tb:PENDIENTE[p.id]||0.33,ac:acceso(p)}}
 function rechupe(p,r){if(p.tipo!=="playa"||!r.bl||r.bl.he==null)return null;if(POZA[p.id])return rechupePoza(p,r);
-  const tbBase=p.pend||PENDIENTE[p.id]||0.1,tb=p.pend?tbBase:pendienteLocal(p.id,tbBase),H=Math.max(0.03,r.bl.he);
+  const tbBase=p.pend||PENDIENTE[p.id]||0.1;
+  const pendN=p.pend?null:pendienteNivel(p.id,r.sea);
+  const tb=p.pend?tbBase:pendienteLocal(p.id,tbBase)*(pendN&&TRANSECTO[p.id]?Math.max(0.9,Math.min(1.1,pendN/TRANSECTO[p.id].pend)):1),H=Math.max(0.03,r.bl.he);
   const cs=(r.ref.comps||[]).filter(c=>c.e>=0.01&&c.t);const T=cs.length?Math.max(...cs.map(c=>c.t)):(r.ref.t||4); // el periodo más largo que entra en la cala
   const L0=1.56*T*T,s=Math.sqrt(H*L0),r2=1.1*(0.35*tb*s+0.5*Math.sqrt(H*L0*(0.563*tb*tb+0.004)));
   // el mar de fondo solo aparece con olas largas: periodo mediano de los 5 modelos, sin efecto hasta 4,7 s y entero desde 5,1 s
   // (rampa suave: evita que un cambio de 4,4 a 4,8 s en la previsión salte de bajo a fuerte de golpe)
   const ts=(r.per||[]).map(x=>x.t).filter(t=>t>0).sort((a,b)=>a-b),Tm=ts.length?ts[Math.floor(ts.length/2)]:T,wT=Math.max(0,Math.min(1,(Tm-4.7)/0.4));
   const ac=acceso(p),rv=r2*rechupeK(p.id).k*ACCESO_K[ac]*wT;
-  return {r2:r2*wT,rv,lv:rechLv(rv),T:Tm,tb,tbBase,tbLocal:TRANSECTO[p.id]?TRANSECTO[p.id].pend:null,profBoca60:TRANSECTO[p.id]?TRANSECTO[p.id].boca60:null,ac}}
+  const tGeo=TRANSECTO[p.id],geoInc=tGeo&&tGeo.pend?Math.abs(tGeo.pendRango[0]-tGeo.pendRango[1])/(2*tGeo.pend):0;
+  return {r2:r2*wT,rv,lv:rechLv(rv),T:Tm,tb,tbBase,tbLocal:tGeo?tGeo.pend:null,profBoca60:tGeo?tGeo.boca60:null,ac,
+    nivelMar:r.sea==null?null:+r.sea.toFixed(2),pendNivel:pendN==null?null:+pendN.toFixed(3),geoInc:+geoInc.toFixed(3),salidaAlt:SALIDA_ALT[p.id]??null}}
 function learnedK(pid){
   const p=PUNTOS.find(x=>x.id===pid);if(!p||p.tipo!=="playa")return {k:1,n:0};
   const L=logs.filter(x=>x.cala===pid&&x.pred&&x.pred.h!=null);
@@ -565,12 +613,13 @@ function riskCalc(p,bl,ref,rch,we,conf){
   const heq=Math.sqrt(energia/5); // altura equivalente a 5 s: una ola larga pesa más que una corta de igual altura
   const surge=rch?rch.rv:0,ac=rch?rch.ac:acceso(p),accK=ac==="dificil"?0.55:ac==="medio"?0.25:0;
   const sig=x=>1/(1+Math.exp(-x));
+  const altK=rch&&rch.salidaAlt&&rch.salidaAlt.k?Math.log(Math.max(0.5,Math.min(1.5,rch.salidaAlt.k))):0;
   const base=-3.2+3.4*heq+1.15*surge+0.55*(we?we.l:0)+accK;
-  const entrada=sig(base),salida=sig(base+0.45+0.85*surge+(ac==="dificil"?0.35:0)); // salir cuesta más: cansancio, equipo y mar de fondo empujando
-  const inc=1-(conf??0.7);
+  const entrada=sig(base),salida=sig(base+0.45+0.85*surge+(ac==="dificil"?0.35:0)+altK); // salir cuesta más: cansancio, equipo y mar de fondo empujando
+  const inc=(1-(conf??0.7))+(rch&&rch.geoInc?rch.geoInc*0.5:0); // sin nivel del mar fiable, el rango de pendiente ensancha el intervalo
   return {energia:+energia.toFixed(3),heq:+heq.toFixed(2),entrada:+entrada.toFixed(2),salida:+salida.toFixed(2),
     entradaLo:+sig(base-1.2*inc).toFixed(2),entradaHi:+sig(base+1.2*inc).toFixed(2),
-    salidaLo:+sig(base+0.45+0.85*surge-1.2*inc).toFixed(2),salidaHi:+sig(base+0.45+0.85*surge+1.2*inc).toFixed(2)};
+    salidaLo:+sig(base+0.45+0.85*surge+(ac==="dificil"?0.35:0)+altK-1.2*inc).toFixed(2),salidaHi:+sig(base+0.45+0.85*surge+(ac==="dificil"?0.35:0)+altK+1.2*inc).toFixed(2)};
 }
 function evalAt(p,i,dayIdx){
   const D=DATA[p.id];if(!D)return null;const K=learnedK(p.id).k;
@@ -599,7 +648,7 @@ function evalAt(p,i,dayIdx){
   else why.push([lvBase,`Ola que llega a la cala ~${bl.he.toFixed(1)} m (media ponderada de ${per.length} modelos). Con ${nameOf(ref.m)}: ${ref.h.toFixed(1)} m del ${card(ref.domD??ref.d)} en mar abierto, de los que entra el ${Math.round(Math.min(1,ref.he/Math.max(0.01,ref.h))*100)} %${K!==1?" (corregido con tus inmersiones)":""}`]);
   if(ref.t>=8&&ref.h>(p.tipo==="barco"?0.6:0.3)){lv=Math.max(lv,1);why.push([1,`Periodo largo (${ref.t.toFixed(1)} s): mar tendido con fuerza${p.tipo==="playa"?" y posible resaca":""}`])}
   if(we.l>lv)lv=we.l;why.push(...we.why);
-  const rch=rechupe(p,{bl,ref,per});
+  const rch=rechupe(p,{bl,ref,per,sea:D.sea?D.sea[i]:null});
   if(rch&&rch.lv>0){lv=Math.max(lv,rch.lv===2&&(rch.pool||rch.rv>=0.8||rch.ac==="dificil")?2:1);why.push(rch.pool?[rch.lv,`Mar de fondo ${rch.lv===2?"fuerte":"medio"} en la Banyera: ${rch.E.toFixed(2)} m de mar tendido de ${Math.round(rch.T)} s llegando a la boca de la poza`]:[rch.lv,`Mar de fondo ${rch.lv===2?"fuerte":"medio"} en la orilla${rch.ac==="dificil"?" (acceso difícil: penaliza 2,5 veces)":""}: olas cada ${Math.round(rch.T)} s en playa empinada; el agua sube ~${rch.r2.toFixed(2)} m por la playa y vuelve con fuerza (entrada y salida más difíciles)`])}
   // confianza: cuántos modelos coinciden con la referencia, dispersión de ola y horizonte
   const agree=per.filter(x=>x.lv===lvBase).length;
@@ -615,7 +664,7 @@ function evalAt(p,i,dayIdx){
   const storm=!!(D.wx&&D.wx.code[i]>=95);
   if(storm)why.push([2,"Tormenta prevista: el mar permite entrar, pero con rayos y rachas el tiempo aconseja no ir"]);
   const risk=riskCalc(p,bl,ref,rch,we,conf);
-  return {lv,ref,per,W,wref,we,conf,agree,why,n:per.length,storm,windWarn:we.warn||null,bl,rch,risk};
+  return {lv,ref,per,W,wref,we,conf,agree,why,n:per.length,storm,windWarn:we.warn||null,bl,rch,risk,geo:p.tipo==="playa"?geoInfo(p,ref.t,D.sea?D.sea[i]:null):null};
 }
 const VIENTOS=["tramuntana","gregal","llevant","xaloc","migjorn","garbí","ponent","mestral"];
 const vientoNombre=d=>d==null?"":VIENTOS[Math.round(d/45)%8];
@@ -773,9 +822,10 @@ function visSplit(p,D,i,ve){
   if(!ve)return null;const W=refSerie(D);let rain=0,dose=0;
   for(let j=Math.max(0,i-72);j<i;j++)rain+=(D.precip[j]||0)*Math.pow(0.5,(i-j)/36);
   if(W)for(let j=Math.max(0,i-72);j<=i;j++){const h=W.h[j];if(h==null)continue;const he=p.tipo==="playa"?h*exposure(W.d[j]??p.orient,p):h;dose+=Math.max(0,he-0.25)**2*Math.pow(0.5,(i-j)/30)}
+  dose*=sustratoK(p.id); // neutro mientras el sustrato sea desconocido
   const sup=Math.max(1,Math.min(30,ve.v/(1+rain/18))),fon=Math.max(1,Math.min(30,ve.v*Math.exp(-Math.min(0.35,dose*0.08))));
   const turb=dose<0.15?"baja":dose<0.8?"media":"alta";
-  return {sup:+sup.toFixed(1),fon:+fon.toFixed(1),rain:+rain.toFixed(1),dose:+dose.toFixed(2),turb};
+  return {sup:+sup.toFixed(1),fon:+fon.toFixed(1),rain:+rain.toFixed(1),dose:+dose.toFixed(2),turb,sustrato:SUSTRATO[p.id]??null};
 }
 function visEstim(p,D,i,dayIdx=0){
   const W=refSerie(D);if(!W)return null;
@@ -1330,7 +1380,7 @@ function saveForecastSnapshot(p,D,i,day,r){
   const id=`${p.id}|${valid}|${bucket}|${APP_VERSION}`;
   if(_snapSent.has(id))return;_snapSent.add(id);store.set("calas4-snap-sent",[..._snapSent].slice(-500));
   const ve=visModel(p,D,i,day);
-  srv("/forecasts",{method:"POST",body:JSON.stringify({id,created_at:new Date().toISOString(),valid_at:valid,point_id:p.id,lead_hours:+lead.toFixed(1),entry_level:r.lv,entry_probability:r.risk?r.risk.salida:null,wave_inside_m:r.bl.he,wave_outside_m:r.bl.h,period_s:r.ref.t,direction_deg:r.ref.domD??r.ref.d,wind_kmh:r.wref.w,wind_gust_kmh:r.wref.g,visibility_min_m:ve?ve.lo:null,visibility_max_m:ve?ve.hi:null,visibility_confidence:ve?ve.conf:null,payload:{version:APP_VERSION,risk:r.risk,conf:r.conf,agree:r.agree,n:r.n,storm:r.storm,rech:r.rch,models:r.per.map(x=>({m:x.m,h:x.h,he:x.he,t:x.t,d:x.d,lv:x.lv})),windModels:r.W,comps:r.ref.comps||null,vis:ve?{v:ve.v,lo:ve.lo,hi:ve.hi,why:ve.why,split:ve.split,base:ve.base,radar:ve.radar}:null}})}).catch(()=>{});
+  srv("/forecasts",{method:"POST",body:JSON.stringify({id,created_at:new Date().toISOString(),valid_at:valid,point_id:p.id,lead_hours:+lead.toFixed(1),entry_level:r.lv,entry_probability:r.risk?r.risk.salida:null,wave_inside_m:r.bl.he,wave_outside_m:r.bl.h,period_s:r.ref.t,direction_deg:r.ref.domD??r.ref.d,wind_kmh:r.wref.w,wind_gust_kmh:r.wref.g,visibility_min_m:ve?ve.lo:null,visibility_max_m:ve?ve.hi:null,visibility_confidence:ve?ve.conf:null,payload:{version:APP_VERSION,geo:r.geo||null,risk:r.risk,conf:r.conf,agree:r.agree,n:r.n,storm:r.storm,rech:r.rch,models:r.per.map(x=>({m:x.m,h:x.h,he:x.he,t:x.t,d:x.d,lv:x.lv})),windModels:r.W,comps:r.ref.comps||null,vis:ve?{v:ve.v,lo:ve.lo,hi:ve.hi,why:ve.why,split:ve.split,base:ve.base,radar:ve.radar}:null}})}).catch(()=>{});
 }
 function detail(D,idx){
   const i=sel??firstFut(D,idx),day=sel==null?Math.floor(idx.indexOf(i)/HOURS.length):selDay,r=evalAt(cur,i,day);compass(r);if(!r){$("detail").innerHTML="";$("cexp").innerHTML="";return}
@@ -1348,6 +1398,7 @@ function detail(D,idx){
    <dt>Viento (${nameOf(r.wref.m)})</dt><dd>${vientoNombre(r.wref.d)} · ${Math.round(r.wref.w)} km/h del ${card(r.wref.d)}, rachas ${Math.round(r.wref.g||0)}</dd>
    ${(()=>{const e=exposicion(cur,r.wref.d,r.wref.w,r.ref.domD??r.ref.d,r.ref.h);return `<dt>Exposición a esta hora</dt><dd><span class="expo e${e.lv}">${e.txt}</span> ${esc(e.detalle)}</dd>`})()}
    ${r.rch?`<dt>Mar de fondo en la orilla</dt><dd><span class="expo e${r.rch.lv}">${RECH_TXT[r.rch.lv][0].toUpperCase()+RECH_TXT[r.rch.lv].slice(1)}</span> ${rechTxt(r.rch)}</dd>`:""}
+   ${playa&&r.geo?`<dt>Geometría de la cala</dt><dd>boca ±${r.geo.aper}°${r.geo.boca60!=null?` · ${Math.abs(r.geo.boca60).toFixed(1).replace(".",",")} m de fondo a 60 m de la entrada`:""}${Math.abs(r.geo.difr-1)>=0.01?` · difracción ${r.geo.difr>1?"deja entrar algo más de mar tendido":"atenúa el mar corto"} (${r.geo.difr>1?"+":""}${Math.round((r.geo.difr-1)*100)} %)`:""}${r.geo.nivelMar!=null?` · nivel del mar ${r.geo.nivelMar>=0?"+":""}${String(r.geo.nivelMar).replace(".",",")} m`:""}${r.geo.salidaAlt?` · salida alternativa: ${esc(r.geo.salidaAlt.nombre)}`:""}</dd>`:""}
    ${r.W.length>1?`<dt>Viento por modelo</dt><dd>${r.W.map(x=>`${nameOf(x.m)} ${Math.round(x.w)}`).join(" · ")}</dd>`:""}
    <dt>AEMET (${A_name()})</dt><dd>${a?`oleaje ${esc(a.txt||"–")}${a.tAgua!=null?` · agua ${a.tAgua} °C`:""}`:aemetData[cur.id]&&!aemetData[cur.id].dias[date]?"AEMET solo publica la previsión de playas a 3 días: para este día aún no hay":"sin dato"}</dd>
    ${(()=>{const w=D.wx?wxInfo(D.wx.code[i],D.wx.day[i]):null;return w?`<dt>Tiempo</dt><dd>${w.i} ${w.t}${D.wx.temp[i]!=null?` · ${Math.round(D.wx.temp[i])} °C`:""}</dd>`:""})()}

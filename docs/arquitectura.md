@@ -129,3 +129,37 @@ entrada, logbook y config no cambian.
   color requiere calibración con partes reales y visto bueno de Oliver.
 - Sustrato por cala: sin fuente pública verificable localizada hoy; no se inventa.
   Queda como propuesta (arena/roca/posidonia para turbidez y asentamiento).
+
+## Geometría de las calas (31-12-2026, v2026-12-31f, aprobado por Oliver)
+
+- Difracción/abrigo: `exposure()` multiplica el perfil angular OSM por un factor según
+  anchura angular efectiva de la boca (`aper`), profundidad a 60 m del transecto ICGC y
+  periodo. Mar tendido largo en boca estrecha y profunda difracta hacia la sombra
+  (Sa Tuna T=10 s: +2,0 %; Port Salvi +1,6 %); mar corto en boca estrecha y somera se
+  atenúa (Sa Tuna T=4 s: -3,5 %; Vedell -3,1 %; Blanes -2,8 %; Mar Menuda, boca ancha,
+  neutro). Acotado 0,92-1,08, sin periodo neutro. En 14.725 casos sintéticos
+  (5 puntos, T 3-12 s, ola en cala 0,05-1,6 m) el color cambia en el 1,28 % y siempre
+  pegado al umbral de redondeo (0,65/0,95 m), nunca lejos de él; diferencia máxima
+  3,5 %. Con el mar real del 31-12-2026 17:00 (0,5-0,7 m, T~4,7 s) el factor va de
+  0,965 a 1,000 según punto. Tests: `tests/geometria.test.mjs`.
+- Pendiente según nivel del mar: se pide `sea_level_height_msl` a Open-Meteo en la misma
+  llamada que la SST. Su precisión costera es limitada (malla ~8 km), así que solo se usa
+  la anomalía respecto a la media de la serie de 10 días, acotada a ±0,3 m, para
+  interpolar la pendiente de rompiente del transecto (-0,3/0/+0,3 m) y ajustar la
+  pendiente del runup con cota ±10 %. Sin dato de nivel, el rango de pendiente ensancha
+  el intervalo de probabilidad de salida difícil (`geoInc`) en vez de fingir precisión.
+- Salidas alternativas: sin base verificable en código/datos para ningún punto de costa
+  (la Banyera es la entrada documentada de Mar Menuda, no una salida alternativa). Campo
+  `SALIDA_ALT` preparado por punto (`{nombre,k}`, k<1 más fácil) y ya conectado al detalle
+  y a la probabilidad de salida; hoy todo `null`, no se inventa ninguna.
+- Sustrato: existe el Mapa de hàbitats del fons marí de la Generalitat (Hipermapa, hasta
+  50 m de profundidad, 26 hábitats), pero sin acceso verificable por punto en esta sesión
+  (el catálogo IDEC no respondía). Campo `SUSTRATO` preparado (arena/posidonia/roca) con
+  factor de dosis de turbidez listo (1,25/0,7/0,85) y neutro mientras sea desconocido.
+  Rellenarlo con esa cartografía o con el conocimiento del grupo, citando la fuente.
+- Snapshot: `payload.geo` guarda aper, profundidad de boca, factor de difracción, nivel
+  del mar, pendiente por nivel y rango, salida alternativa y sustrato; `payload.rech`
+  añade nivel/pendiente/incertidumbre y `vis.split.sustrato`, para calibrar contra los
+  partes de entrada/salida y visibilidad superficie/fondo.
+- Detalle: fila «Geometría de la cala» con boca, fondo a 60 m, difracción si supera el
+  1 % y nivel del mar. Semáforo, logbook, config y dirección sin cambios; Worker sin tocar.
