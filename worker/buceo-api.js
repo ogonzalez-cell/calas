@@ -169,5 +169,44 @@ export default {
     } catch (e) {
       return json({ error: String(e && e.message || e) }, 500);
     }
+  },
+
+  // Foto automática diaria de modelos para todos los puntos, abra quien abra la app.
+  // No sustituye la foto de la app: permite pesar modelos por cala y antelación.
+  async scheduled(event, env, ctx) {
+    if (!env.DB) return;
+    const PUNTOS = [
+      ["blanes", 41.6742, 2.8018], ["tossa", 41.72172, 2.93958], ["sfg", 41.7714, 3.0304],
+      ["boreas", 41.83429, 3.11799], ["vedell", 41.8474, 3.1377], ["ullastres", 41.88453, 3.20367],
+      ["begur", 41.9605, 3.2320]
+    ];
+    const modelos = ["ecmwf_wam025", "meteofrance_wave", "ewam", "gwam", "ncep_gfswave025"];
+    const run = async () => {
+      const now = new Date(), stamp = now.toISOString().slice(0, 13);
+      for (const [id, lat, lon] of PUNTOS) {
+        try {
+          const vars = modelos.flatMap(m => [`wave_height_${m}`, `wave_period_${m}`, `wave_direction_${m}`]).join(",");
+          const u = `https://marine-api.open-meteo.com/v1/marine?latitude=${lat}&longitude=${lon}&hourly=${vars}&forecast_days=8&timezone=Europe%2FMadrid&cell_selection=sea`;
+          const j = await (await fetch(u)).json();
+          const times = j.hourly?.time || [];
+          const stmt = env.DB.prepare(`INSERT INTO forecast_snapshots
+            (id,created_at,valid_at,point_id,lead_hours,entry_level,wave_outside_m,period_s,direction_deg,model_payload_json)
+            VALUES (?,?,?,?,?,NULL,?,?,?,?) ON CONFLICT(id) DO NOTHING`);
+          const batch = [];
+          times.forEach((t, i) => {
+            const hour = +t.slice(11, 13);
+            if (![8, 10, 12, 16].includes(hour)) return;
+            const lead = (new Date(t) - now) / 36e5;
+            if (lead < -3 || lead > 24 * 8) return;
+            const per = modelos.map(m => ({ m, h: j.hourly[`wave_height_${m}`]?.[i] ?? null, t: j.hourly[`wave_period_${m}`]?.[i] ?? null, d: j.hourly[`wave_direction_${m}`]?.[i] ?? null })).filter(x => x.h != null);
+            if (!per.length) return;
+            const ref = per[0];
+            batch.push(stmt.bind(`auto|${id}|${t}|${stamp}`, now.toISOString(), t, id, +lead.toFixed(1), ref.h, ref.t, ref.d, JSON.stringify({ auto: true, models: per })));
+          });
+          if (batch.length) await env.DB.batch(batch);
+        } catch (e) { /* un punto caído no para el resto */ }
+      }
+    };
+    ctx.waitUntil(run());
   }
 };
