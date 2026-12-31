@@ -342,7 +342,7 @@ body.plan main,body.plan header .sub{display:none!important}
   </section>
 </div>
 <script>
-const APP_VERSION="2026-12-31i"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
+const APP_VERSION="2026-12-31j"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
 const HOURS=[7,8,9,10,11,12,13,16,20];
 const WAVE_MODELS=[["ecmwf_wam025","ECMWF"],["meteofrance_wave","Météo-France"],["ewam","DWD Europa"],["gwam","DWD global"],["ncep_gfswave025","NOAA GFS"]];
 const WIND_MODELS=[["ecmwf_ifs025","ECMWF"],["meteofrance_arome_france_hd","AROME 1,3 km"],["icon_eu","ICON-EU"],["meteofrance_arpege_europe","ARPEGE"],["gfs_seamless","GFS"]];
@@ -1249,24 +1249,59 @@ async function tempLoad(id,times){const p=PUNTOS.find(x=>x.id===id);if(!p||TEMP_
     const jobs=[];need.forEach(t=>lv.forEach((e,k)=>jobs.push({t,k,e})));const res={};
     for(let i=0;i<jobs.length;i+=12)await Promise.all(jobs.slice(i,i+12).map(async j=>{(res[j.t]=res[j.t]||[])[j.k]=await tVal(tempUrl(q,j.e,j.t))}));
     need.forEach(t=>{const L=lv.map((e,k)=>res[t]&&res[t][k]!=null?+res[t][k].toFixed(2):null);if(L.some(v=>v!=null)){st[t]={f:now,L};nuevo++}})}}
-  Object.keys(st).forEach(t=>{if(Date.parse(t)<now-2*86400e3)delete st[t]});try{localStorage.setItem(key,JSON.stringify(st))}catch(e){}TEMP_D[id]=st;TEMP_ING[id]=0;return nuevo>0}
+  Object.keys(st).forEach(t=>{if(Date.parse(t)<now-370*86400e3)delete st[t]});try{localStorage.setItem(key,JSON.stringify(st))}catch(e){}TEMP_D[id]=st;TEMP_ING[id]=0;return nuevo>0}
 function tempGet(id,iso){if(!TEMP_D[id]){try{TEMP_D[id]=JSON.parse(localStorage.getItem("calas4-temp2-"+id)||"{}")}catch(e){TEMP_D[id]={}}}
   const want=tSlot(iso);let sl=want,k=TEMP_D[id][want];
   if(!k){/* el modelo solo prevé 3-4 días: más allá se usa el último día con dato (la temperatura cambia despacio) */const prev=Object.keys(TEMP_D[id]).filter(t=>t<want&&Date.parse(want)-Date.parse(t)<=5*86400e3).sort().pop();if(prev){sl=prev;k=TEMP_D[id][prev]}}
   if(!k)return null;const lv=tempLv(id).map((e,i)=>k.L[i]!=null?{dep:-e<2?1:Math.round(-e/5)*5,t:k.L[i]}:null).filter(Boolean);if(!lv.length)return null;
   return {lv,sup:lv[0].dep<=2?lv[0].t:null,fondo:lv[lv.length-1].t,depF:lv[lv.length-1].dep,aprox:sl!==want?sl.slice(0,10):null}}
+// Corrección por logbook (Oliver, 31-12-2026): sesgo del modelo en cada cala según la
+// temperatura de fondo anotada por el grupo. Par = observado - modelo a la profundidad
+// máxima de la inmersión. El modelo histórico se reconstruye de Copernicus para la fecha
+// del registro (verificado: sirve fechas de 2026) y desde ahora también se guarda en
+// pred.tempModel al registrar y en el snapshot. Activación desde 3 pares, como la
+// visibilidad; vida media 40 días; cada par acotado a ±3 °C y corrección final a ±2 °C,
+// con encogimiento n/(n+2) para que 3 pares no descoloquen la previsión de golpe.
+function tempAtDepth(lv,dep){if(!lv||!lv.length||dep==null)return null;const a=[...lv].sort((x,y)=>x.dep-y.dep);
+  if(dep<=a[0].dep)return a[0].t;if(dep>=a[a.length-1].dep)return a[a.length-1].t;
+  for(let k=1;k<a.length;k++)if(dep<=a[k].dep){const f=(dep-a[k-1].dep)/(a[k].dep-a[k-1].dep);return a[k-1].t+f*(a[k].t-a[k-1].t)}return a[a.length-1].t}
+function tempBiasCalc(pairs,targetMs){
+  const P=pairs.filter(x=>x&&isFinite(x.diff)&&isFinite(x.ms)&&(targetMs-x.ms)>-864e5);
+  if(P.length<3)return {delta:0,n:P.length,active:false};
+  let sw=0,sd=0;for(const x of P){const age=Math.max(0,(targetMs-x.ms)/864e5),w=Math.pow(0.5,age/40),d=Math.max(-3,Math.min(3,x.diff));sw+=w;sd+=w*d}
+  const raw=sd/sw,delta=Math.max(-2,Math.min(2,raw*P.length/(P.length+2)));
+  return {delta:+delta.toFixed(2),raw:+raw.toFixed(2),n:P.length,active:true};
+}
+function tempExact(id,date){if(!TEMP_D[id]){try{TEMP_D[id]=JSON.parse(localStorage.getItem("calas4-temp2-"+id)||"{}")}catch(e){TEMP_D[id]={}}}
+  const k=TEMP_D[id][date+"T12:00:00Z"];if(!k||!k.L)return null;
+  const lv=tempLv(id).map((e,i)=>k.L[i]!=null?{dep:-e<2?1:Math.round(-e/5)*5,t:k.L[i]}:null).filter(Boolean);
+  return lv.length?lv:null}
+function tempBias(id,iso){
+  const pairs=[];
+  for(const x of logs){if(x.cala!==id||x.ref||!x.lb||x.lb.temp==null||x.lb.maxd==null)continue;
+    let model=x.pred&&x.pred.tempModel!=null?x.pred.tempModel:null;
+    if(model==null){const lv=tempExact(id,x.date);model=lv?tempAtDepth(lv,x.lb.maxd):null}
+    if(model==null)continue;
+    pairs.push({ms:Date.parse(x.date+"T12:00:00"),diff:x.lb.temp-model});}
+  return tempBiasCalc(pairs,Date.parse(iso));
+}
+function tempCorrected(id,iso){const o=tempGet(id,iso);if(!o)return null;const b=tempBias(id,iso);
+  if(!b.active||!b.delta)return {...o,bias:b};
+  const lv=o.lv.map(x=>({...x,t:+(x.t+b.delta).toFixed(2)}));
+  return {...o,lv,sup:o.sup!=null?+(o.sup+b.delta).toFixed(2):null,fondo:+(o.fondo+b.delta).toFixed(2),bias:b,raw:{sup:o.sup,fondo:o.fondo}}}
 const fC=v=>v.toFixed(1).replace(".",",");
-function tempTxt(id,iso){const o=tempGet(id,iso);if(!o)return TEMP_ING[id]?`<br>🌡️ <b>Agua por profundidad:</b> cargando el modelo de Copernicus…`:"";
+function tempTxt(id,iso){const o=tempCorrected(id,iso);if(!o)return TEMP_ING[id]?`<br>🌡️ <b>Agua por profundidad:</b> cargando el modelo de Copernicus…`:"";
   const hom=Math.max(...o.lv.map(x=>x.t))-Math.min(...o.lv.map(x=>x.t))<0.5;
   let t=`<br>🌡️ <b>Agua</b> (modelo Copernicus MEDSEA 4,2 km${o.aprox?`; dato del ${o.aprox.slice(8)}/${o.aprox.slice(5,7)}`:""}): `+(hom?`columna mezclada, ~${Math.round(o.sup??o.fondo)} °C de superficie a ${o.depF} m (en invierno el modelo da casi la misma temperatura en todas las capas; no es una medida en la cala)`:o.lv.map(x=>x.dep<=2?`${fC(x.t)} °C en superficie`:`${fC(x.t)} °C a ${x.dep} m`).join(" · "))+".";
   let best=null;for(let k=1;k<o.lv.length;k++){const d=o.lv[k-1].t-o.lv[k].t;if(d>=2&&(!best||d>best.d))best={d,a:o.lv[k-1],b:o.lv[k]}}
   if(best)t+=` <b>Termoclina</b> entre ${best.a.dep} y ${best.b.dep} m: de ${fC(best.a.t)} a ${fC(best.b.t)} °C.`;
+  t+=o.bias&&o.bias.active?` Corregido con ${o.bias.n} inmersiones del grupo en esta cala (el modelo iba ${fC(Math.abs(o.bias.delta))} °C ${o.bias.delta<0?"caliente":"frío"}).`:"";
   t+=` Traje orientativo para ${o.depF} m: ${suitTxt(o.fondo)}.`;return t}
 const suitTxt=f=>f>=24?"3 mm":f>=20?"5 mm":f>=16?"7 mm o semiseco":"seco, o 7 mm con capucha y chaleco";
 // Fila compacta de agua/traje para el resumen único de la hora (el detalle por profundidades va al técnico).
-function tempRow(id,iso){const o=tempGet(id,iso);if(!o)return TEMP_ING[id]?`<dt>Agua</dt><dd>cargando Copernicus…</dd>`:"";
+function tempRow(id,iso){const o=tempCorrected(id,iso);if(!o)return TEMP_ING[id]?`<dt>Agua</dt><dd>cargando Copernicus…</dd>`:"";
   const hom=Math.max(...o.lv.map(x=>x.t))-Math.min(...o.lv.map(x=>x.t))<0.5;
-  return `<dt>Agua</dt><dd>${hom?`~${Math.round(o.sup??o.fondo)} °C, columna mezclada (modelo)`:`${o.sup!=null?`${fC(o.sup)} °C sup · `:""}${fC(o.fondo)} °C a ${o.depF} m`} · traje ${suitTxt(o.fondo)}</dd>`}
+  return `<dt>Agua</dt><dd>${hom?`~${Math.round(o.sup??o.fondo)} °C, columna mezclada (modelo)`:`${o.sup!=null?`${fC(o.sup)} °C sup · `:""}${fC(o.fondo)} °C a ${o.depF} m`} ${o.bias&&o.bias.active?" · corregido con el logbook":""} · traje ${suitTxt(o.fondo)}</dd>`}
 
 // ---------- color del agua en la orilla según la webcam (de momento Mar Menuda): una medida al día entre 11 y 15 h, compartida con el grupo ----------
 const CAMCOL={tossa:{url:"https://g0.ipcamlive.com/player/snapshot.php?alias=645df42b35714",w:2560,near:[1170,694,1682,932],far:[900,260,1500,400]}};
@@ -1331,7 +1366,7 @@ function windyGrid(D,idx,start){
   row("",c=>{const w=D.wx?wxInfo(D.wx.code[c.i],D.wx.day[c.i]):null;return td(c,w?`<span title="${w.t}">${w.i}</span>`:"","","ico")});
   row("°C",c=>{const t=D.wx?D.wx.temp[c.i]:null;return td(c,t==null?"":Math.round(t)+"°",t==null?"":`background:${wSc(t,SC_T)}`)});
   row("Viento<br><small>km/h</small>",(c,r)=>{const w=r.wref.w||0,g=r.wref.g||0;return td(c,`${wArr(r.wref.d)} ${Math.round(w)}<br><small>${Math.round(g)}</small>`,`background:${wSc(w,SC_W)}`,r.windWarn?"warnw":"")});
-  row("Agua °C<br><small>sup · fondo</small>",c=>{const t=D.sst?D.sst[c.i]:null,tf=tempGet(cur.id,D.times[c.i]);return td(c,t==null?"":Math.round(t)+"°"+(tf&&tf.fondo!=null?`<br><small>${Math.round(tf.fondo)}° a ${tf.depF} m</small>`:""),t==null?"":`background:${wSc(t,[[13,[186,214,240]],[18,[200,232,236]],[22,[214,240,226]],[26,[246,236,196]]])}`)});
+  row("Agua °C<br><small>sup · fondo</small>",c=>{const t=D.sst?D.sst[c.i]:null,tf=tempCorrected(cur.id,D.times[c.i]);return td(c,t==null?"":Math.round(t)+"°"+(tf&&tf.fondo!=null?`<br><small>${Math.round(tf.fondo)}° a ${tf.depF} m</small>`:""),t==null?"":`background:${wSc(t,[[13,[186,214,240]],[18,[200,232,236]],[22,[214,240,226]],[26,[246,236,196]]])}`)});
   row("Ola fuera<br><small>m</small>",(c,r)=>td(c,`${wArr(r.ref.domD??r.ref.d)} ${r.bl.h.toFixed(1)}`,`background:${wSc(r.bl.h,SC_H)}`));
   if(pl)row("En la cala<br><small>m</small>",(c,r)=>td(c,`<b>${r.bl.he<0.05?"<0.1":r.bl.he.toFixed(1)}</b>${r.storm?"<br><small>⛈️</small>":""}`,"",`lvc l${r.lv}${r.storm?" stormc":""}`));
   else row("Estado",(c,r)=>td(c,`<b>${r.bl.h.toFixed(1)}</b>${r.storm?"<br><small>⛈️</small>":""}`,"",`lvc l${r.lv}${r.storm?" stormc":""}`));
@@ -1349,7 +1384,7 @@ function render(){
     (AEMET_KEY_BAD?` <b style="color:var(--stop)">⚠️ La clave de AEMET ha caducado o no es válida.</b> Pide una nueva gratis en opendata.aemet.es y cámbiala en Cloudflare → Workers → buceo-api → Settings → Variables.`:"")+(A?` AEMET: ${esc(A.nombre)}.`:API()?(cur.aemet?(AEMET_KEY_BAD?"":" AEMET sin datos ahora."):" Sin playa AEMET asignada."):" Conecta el servidor en «Conexión» para ver AEMET y sincronizar.")+(pending.length?` ${pending.length} registro(s) pendientes de subir. <button class="btn ghost" id="upnow" style="padding:2px 9px;font-size:13px">Subir ahora</button>`:"");
   if($("upnow"))$("upnow").onclick=async()=>{if(serverOK){await flushPending();render()}else await pedirPin()};
   const idx=gridIdx(D),start=new Date(D.today+"T12:00:00");vistaBtn();
-  {const id0=cur.id;tempLoad(id0,idx.map(i=>D.times[i])).then(ch=>{if(ch&&cur.id===id0)render()}).catch(()=>{});memMarLoad(id0).then(ch=>{if(ch&&cur.id===id0)render()}).catch(()=>{})} // temperatura por profundidad y memoria del mar
+  {const id0=cur.id;tempLoad(id0,idx.map(i=>D.times[i]).concat(logs.filter(x=>x.cala===id0&&x.lb&&x.lb.temp!=null&&x.lb.maxd!=null&&!x.ref).map(x=>x.date+"T12:00:00"))).then(ch=>{if(ch&&cur.id===id0)render()}).catch(()=>{});memMarLoad(id0).then(ch=>{if(ch&&cur.id===id0)render()}).catch(()=>{})} // temperatura por profundidad y memoria del mar
   if(api.pin&&RADAR[cur.id]===undefined){const id0=cur.id;loadRadar(cur).then(ch=>{if(ch&&cur.id===id0)render()}).catch(()=>{})}
   if(CORR[cur.id]){const id0=cur.id,ft=D.times[sel??firstFut(D,idx)];corrLoad(id0,[ft]).then(ch=>{if(ch&&cur.id===id0)render();return corrLoad(id0,idx.map(i=>D.times[i]))}).then(ch=>{if(ch&&cur.id===id0)render()})} // primero la hora que se mira (10 peticiones, 1-2 s), luego el resto
   if(true){const wr=$("grid").parentNode,sl=wr.scrollLeft;$("grid").className="wg";$("grid").innerHTML=windyGrid(D,idx,start);wr.scrollLeft=sl;
@@ -1410,7 +1445,7 @@ function saveForecastSnapshot(p,D,i,day,r){
   const id=`${p.id}|${valid}|${bucket}|${APP_VERSION}`;
   if(_snapSent.has(id))return;_snapSent.add(id);store.set("calas4-snap-sent",[..._snapSent].slice(-500));
   const ve=visModel(p,D,i,day);
-  srv("/forecasts",{method:"POST",body:JSON.stringify({id,created_at:new Date().toISOString(),valid_at:valid,point_id:p.id,lead_hours:+lead.toFixed(1),entry_level:r.lv,entry_probability:r.risk?r.risk.salida:null,wave_inside_m:r.bl.he,wave_outside_m:r.bl.h,period_s:r.ref.t,direction_deg:r.ref.domD??r.ref.d,wind_kmh:r.wref.w,wind_gust_kmh:r.wref.g,visibility_min_m:ve?ve.lo:null,visibility_max_m:ve?ve.hi:null,visibility_confidence:ve?ve.conf:null,payload:{version:APP_VERSION,geo:r.geo||null,risk:r.risk,conf:r.conf,agree:r.agree,n:r.n,storm:r.storm,rech:r.rch,models:r.per.map(x=>({m:x.m,h:x.h,he:x.he,t:x.t,d:x.d,lv:x.lv})),windModels:r.W,comps:r.ref.comps||null,vis:ve?{v:ve.v,lo:ve.lo,hi:ve.hi,why:ve.why,split:ve.split,base:ve.base,radar:ve.radar}:null}})}).catch(()=>{});
+  srv("/forecasts",{method:"POST",body:JSON.stringify({id,created_at:new Date().toISOString(),valid_at:valid,point_id:p.id,lead_hours:+lead.toFixed(1),entry_level:r.lv,entry_probability:r.risk?r.risk.salida:null,wave_inside_m:r.bl.he,wave_outside_m:r.bl.h,period_s:r.ref.t,direction_deg:r.ref.domD??r.ref.d,wind_kmh:r.wref.w,wind_gust_kmh:r.wref.g,visibility_min_m:ve?ve.lo:null,visibility_max_m:ve?ve.hi:null,visibility_confidence:ve?ve.conf:null,payload:{version:APP_VERSION,geo:r.geo||null,risk:r.risk,conf:r.conf,agree:r.agree,n:r.n,storm:r.storm,rech:r.rch,models:r.per.map(x=>({m:x.m,h:x.h,he:x.he,t:x.t,d:x.d,lv:x.lv})),windModels:r.W,comps:r.ref.comps||null,vis:ve?{v:ve.v,lo:ve.lo,hi:ve.hi,why:ve.why,split:ve.split,base:ve.base,radar:ve.radar}:null,temp:(()=>{const t=tempGet(p.id,valid);return t?{sup:t.sup,fondo:t.fondo,depF:t.depF,lv:t.lv,bias:tempBias(p.id,valid)}:null})()}})}).catch(()=>{});
 }
 function detail(D,idx){
   const i=sel??firstFut(D,idx),day=sel==null?Math.floor(idx.indexOf(i)/HOURS.length):selDay,r=evalAt(cur,i,day);compass(r);if(!r){$("detail").innerHTML="";$("cexp3d").innerHTML="";return}
@@ -1516,7 +1551,7 @@ $("lg-save").onclick=()=>{
   const cala=$("lb-pt").value||cur.id,date=$("lg-date").value,hour=+$("lg-hour").value,out=+$("lg-out").value,vis=num("lg-vis"),rech=$("lg-rech").value===""?null:+$("lg-rech").value;
   const P=PUNTOS.find(p=>p.id===cala)||cur,D=DATA[cala];let pred=null;
   if(D){let best=-1,bd=1e9;D.times.forEach((t,i)=>{if(t.slice(0,10)===date){const d=Math.abs(+t.slice(11,13)-hour);if(d<bd){bd=d;best=i}}});
-    if(best>=0&&bd<=3){const K=learnedK(cala).k,r=evalAt(P,best,0);if(r){const ve=visModel(P,D,best);pred={h:r.bl.h,he:r.bl.he!=null?r.bl.he/K:null,hb:r.ref.hb!=null?r.ref.hb:null,wl:r.we.l,m:r.ref.m,visEst:ve?ve.raw:null,r2:r.rch?r.rch.r2:null}}}}
+    if(best>=0&&bd<=3){const K=learnedK(cala).k,r=evalAt(P,best,0);if(r){const ve=visModel(P,D,best);pred={h:r.bl.h,he:r.bl.he!=null?r.bl.he/K:null,hb:r.ref.hb!=null?r.ref.hb:null,wl:r.we.l,m:r.ref.m,visEst:ve?ve.raw:null,r2:r.rch?r.rch.r2:null,tempModel:(()=>{const md=num("lb-maxd"),lv=tempExact(cala,date);return md!=null&&lv?tempAtDepth(lv,md):null})(),tempDep:num("lb-maxd")}}}}
   const lb={maxd:num("lb-maxd"),dur:num("lb-dur"),temp:num("lb-temp"),cur:$("lb-cur").value===""?null:+$("lb-cur").value,tank:num("lb-tank"),gas:$("lb-gas").value,pIn:num("lb-pin"),pOut:num("lb-pout"),buddies:[...$("lb-buddies").querySelectorAll('button[aria-pressed="true"]')].map(b=>b.dataset.n),buddy:[...$("lb-buddies").querySelectorAll('button[aria-pressed="true"]')].map(b=>b.dataset.n).join(", ")||null,guide:$("lb-guide").value&&$("lb-guide").value!=="+"?$("lb-guide").value:null,notes:txt("lb-notes")};
   const ref=window._lbRef||null;window._lbRef=null;const eid=window._lbEdit||null;window._lbEdit=null;const prev=eid?logs.find(x=>x.id===eid):null;
   const entry={id:eid||newId(),by:lbWho,cala,date,hour,out,vis,rech,pred:prev?prev.pred:(ref?null:pred),lb,ref:prev?prev.ref:ref}; // la copia de un compañero no cuenta dos veces para el ajuste
