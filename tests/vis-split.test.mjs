@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";import fs from "node:fs";
+const html=fs.readFileSync("index.html","utf8");
+const fn=html.match(/function visSplit[\s\S]*?\n}\nfunction visEstim/)[0].replace(/\nfunction visEstim$/,"");
+const refSerie=D=>D.wave, exposure=()=>1;
+const visSplit=eval(fn+"; visSplit");
+const mk=(rain,h)=>({precip:Array(100).fill(rain),wave:{h:Array(100).fill(h),d:Array(100).fill(90)}});
+const p={tipo:"playa",orient:90},ve={v:15};
+const calma=visSplit(p,mk(0,.1),90,ve), lluvia=visSplit(p,mk(1,.1),90,ve), mar=visSplit(p,mk(0,.8),90,ve);
+assert.ok(lluvia.sup<calma.sup,"lluvia castiga superficie");
+assert.ok(mar.fon<calma.fon && mar.turb==="alta","energía castiga fondo");
+console.log("vis split tests ok",{calma,lluvia,mar});
