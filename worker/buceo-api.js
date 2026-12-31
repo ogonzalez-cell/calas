@@ -1,5 +1,19 @@
 // Worker de Cloudflare para la app de buceo.
 // Secretos: AEMET_KEY, APP_PIN. Variable: ALLOWED_ORIGIN (p. ej. https://tuusuario.github.io). KV: DATA. D1: DB.
+// Hora local Europe/Madrid (para la foto de las 06:30 todo el año: los crons de
+// Cloudflare van en UTC y Madrid es UTC+1 en invierno y UTC+2 en verano).
+export function horaMadrid(fecha) {
+  const partes = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(fecha);
+  const get = t => +partes.find(x => x.type === t).value;
+  return { hora: get("hour") % 24, minuto: get("minute") };
+}
+// Disparos "30 4" y "30 5" UTC: solo es la foto de las 06:30 si en Madrid son las 06:30.
+export function esFoto0630(cron, fecha) {
+  if (!/^30 [45] /.test(cron || "")) return false;
+  const { hora, minuto } = horaMadrid(fecha);
+  return hora === 6 && minuto === 30;
+}
+
 export default {
   async fetch(req, env, ctx) {
     const origin = env.ALLOWED_ORIGIN || "*";
@@ -267,19 +281,32 @@ export default {
   // No sustituye la foto de la app: permite pesar modelos por cala y antelación.
   async scheduled(event, env, ctx) {
     if (!env.DB) return;
+    const cuando = new Date(event.scheduledTime || Date.now());
+    const foto0630 = esFoto0630(event.cron, cuando);
+    // Los disparos de las 04:30/05:30 UTC solo actúan cuando en Madrid son las 06:30
+    // (uno de los dos cada día, según horario de verano/invierno): sin duplicados.
+    if (/^30 [45] /.test(event.cron || "") && !foto0630) return;
     const PUNTOS = [
       ["blanes", 41.6742, 2.8018], ["tossa", 41.72172, 2.93958], ["sfg", 41.7714, 3.0304],
       ["boreas", 41.83429, 3.11799], ["vedell", 41.8474, 3.1377], ["ullastres", 41.88453, 3.20367],
       ["begur", 41.9605, 3.2320]
     ];
     const modelos = ["ecmwf_wam025", "meteofrance_wave", "ewam", "gwam", "ncep_gfswave025"];
+    const self = this;
     const run = async () => {
-      const now = new Date(), stamp = now.toISOString().slice(0, 13);
+      const now = new Date(), stamp = now.toISOString().slice(0, 16) + (foto0630 ? "|0630" : "");
       for (const [id, lat, lon] of PUNTOS) {
         try {
           const vars = modelos.flatMap(m => [`wave_height_${m}`, `wave_period_${m}`, `wave_direction_${m}`]).join(",");
           const u = `https://marine-api.open-meteo.com/v1/marine?latitude=${lat}&longitude=${lon}&hourly=${vars}&forecast_days=8&timezone=Europe%2FMadrid&cell_selection=sea`;
           const j = await (await fetch(u)).json();
+          let radar = null;
+          if (foto0630 && env.APP_PIN) {
+            try {
+              const rr = await self.fetch(new Request(`https://internal/radar?lat=${lat}&lon=${lon}`, { headers: { "X-Pin": env.APP_PIN } }), env, ctx);
+              if (rr.ok) radar = await rr.json();
+            } catch (e) { /* sin radar, la foto de modelos se guarda igual */ }
+          }
           const times = j.hourly?.time || [];
           const stmt = env.DB.prepare(`INSERT INTO forecast_snapshots
             (id,created_at,valid_at,point_id,lead_hours,entry_level,wave_outside_m,period_s,direction_deg,model_payload_json)
@@ -293,7 +320,7 @@ export default {
             const per = modelos.map(m => ({ m, h: j.hourly[`wave_height_${m}`]?.[i] ?? null, t: j.hourly[`wave_period_${m}`]?.[i] ?? null, d: j.hourly[`wave_direction_${m}`]?.[i] ?? null })).filter(x => x.h != null);
             if (!per.length) return;
             const ref = per[0];
-            batch.push(stmt.bind(`auto|${id}|${t}|${stamp}`, now.toISOString(), t, id, +lead.toFixed(1), ref.h, ref.t, ref.d, JSON.stringify({ auto: true, models: per })));
+            batch.push(stmt.bind(`auto|${id}|${t}|${stamp}`, now.toISOString(), t, id, +lead.toFixed(1), ref.h, ref.t, ref.d, JSON.stringify({ auto: true, foto: foto0630 ? "06:30" : "diaria", hora_local: horaMadrid(now), models: per, ...(radar ? { radar } : {}) })));
           });
           if (batch.length) await env.DB.batch(batch);
         } catch (e) { /* un punto caído no para el resto */ }

@@ -3,7 +3,7 @@ main = "buceo-api.js"
 compatibility_date = "2026-10-02"
 
 [triggers]
-crons = ["15 5 * * *"]
+crons = ["15 5 * * *", "30 4 * * *", "30 5 * * *"] # UTC: 06:30 Madrid = 04:30 UTC en verano, 05:30 en invierno; el Worker filtra por hora local
 
 # KV existente del grupo. No crear uno nuevo sin migrar logs/config.
 [[kv_namespaces]]
