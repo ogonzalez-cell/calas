@@ -76,6 +76,14 @@ entrada, logbook y config no cambian.
   antelación (24 h ≈ 0,37; 48 h ≈ 0,10; a 3 días vuelve al modelo superficie/fondo).
   El asentamiento nocturno ya va en la dosis 72 h con memoria; la corriente de
   madrugada/primera hora decide si la mancha entra o sale antes de la inmersión.
+- Rango mostrado coherente (31-12-2026, v2026-12-31h): el rango de visibilidad ya no
+  es el intervalo del modelo antiguo, sino entre la visibilidad de fondo y la de
+  superficie del modelo nuevo (`visRange`: lo/hi = mín/máx de abajo/arriba redondeados
+  como se muestran; valor central = media de ambas). Así arriba/abajo quedan siempre
+  dentro del rango, y cuadrícula, resumen del día y detalle usan la misma cuenta
+  (`visModel` + `visRangeTxt`). La confianza se muestra en el detalle técnico; el
+  intervalo antiguo queda solo en el snapshot (`payload.vis.base`) para comparar.
+  Test: `tests/vis-coherencia.test.mjs`.
 - Foto de las 06:30 (aprobada por Oliver el 31-12-2026): crons UTC `30 4` y `30 5`
   además del diario `15 5`; el Worker filtra por hora local Europe/Madrid y solo actúa
   el disparo que cae a las 06:30 (verano 04:30 UTC, invierno 05:30 UTC), sin duplicados

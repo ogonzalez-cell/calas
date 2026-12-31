@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";import fs from "node:fs";
 const html=fs.readFileSync("index.html","utf8");
-const fn=html.match(/function radarFactor[\s\S]*?\n}\n\/\/ Única visibilidad/)[0].replace(/\n\/\/ Única visibilidad$/,"");
+const fn=html.match(/function radarFactor[\s\S]*?\n}\n\/\/ Rango mostrado/)[0].replace(/\n\/\/ Rango mostrado$/,"");
 const radarFactor=eval(fn+"; radarFactor");
 // Boca mirando al este (orient 90): corriente hacia el este (u>0) sale de la cala.
 const p={orient:90},split={rain:10,dose:0.5};

@@ -63,6 +63,7 @@ td.day{font-weight:600;white-space:nowrap;padding-right:8px}td.day small{display
 .glance{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0;background:var(--foam)}
 .glance dl{margin:0}.glance dd{font-weight:600}
 .verdict{display:inline-block;font:700 17px "Barlow Condensed",sans-serif;border-radius:7px;padding:2px 10px;color:#fff;background:var(--go)}.verdict.warn{background:var(--warn);color:#2A1E00}.verdict.stop{background:var(--stop)}
+.riskpill{display:inline-block;font:700 15px "Barlow Condensed",sans-serif;border-radius:7px;padding:1px 9px;margin:1px 0 1px 6px;color:#fff;background:var(--go);white-space:nowrap}.riskpill.warn{background:var(--warn);color:#2A1E00}.riskpill.stop{background:var(--stop)}
 details.tech{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}details.tech>summary{font:600 16px "Barlow Condensed",sans-serif;color:var(--posidonia);padding:6px 0}
 .mt{font-size:13px;min-width:0;width:100%}.mt td,.mt th{padding:3px 6px;overflow-wrap:anywhere}.mt td{font-variant-numeric:tabular-nums}
 @media (max-width:640px){.detail dl{grid-template-columns:minmax(92px,auto) 1fr;gap:5px 9px;font-size:14px}.mt{font-size:12px}.mt td,.mt th{padding:3px 4px}}
@@ -342,7 +343,7 @@ body.plan main,body.plan header .sub{display:none!important}
   </section>
 </div>
 <script>
-const APP_VERSION="2026-12-31g"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
+const APP_VERSION="2026-12-31h"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
 const HOURS=[7,8,9,10,11,12,13,16,20];
 const WAVE_MODELS=[["ecmwf_wam025","ECMWF"],["meteofrance_wave","Météo-France"],["ewam","DWD Europa"],["gwam","DWD global"],["ncep_gfswave025","NOAA GFS"]];
 const WIND_MODELS=[["ecmwf_ifs025","ECMWF"],["meteofrance_arome_france_hd","AROME 1,3 km"],["icon_eu","ICON-EU"],["meteofrance_arpege_europe","ARPEGE"],["gfs_seamless","GFS"]];
@@ -611,6 +612,11 @@ function compAt(p,D,i){
   return out.length?out:null;
 }
 // Fase 2: energía y riesgo separado de entrada/salida. No cambia el color: da la probabilidad que luego se calibra con los partes.
+// Presentación semáforo de esa probabilidad (el % exacto puede engañar; queda en el detalle técnico).
+// Cortes a afinar con la calibración de partes: verde <20 %, ámbar 20-45 %, rojo >45 %.
+const RISK_CUTS=[0.20,0.45],RISK_TXT=["Fácil","Con cuidado","Difícil"];
+const riskLv=p=>p<RISK_CUTS[0]?0:p<=RISK_CUTS[1]?1:2;
+const riskPill=(nom,p)=>`${nom}<span class="riskpill ${LV[riskLv(p)]}">${RISK_TXT[riskLv(p)]}</span>`;
 function riskCalc(p,bl,ref,rch,we,conf){
   const he=p.tipo==="playa"?(bl.he??bl.h):bl.h,T=ref.t||5;
   const comps=(ref.comps||[]).map(c=>({e:(c.e??c.h),t:c.t||T}));
@@ -917,16 +923,30 @@ function radarFactor(p,split,radar,validIso,nowMs,modelH){
   return {fSup:+fSup.toFixed(3),fFon:+fFon.toFixed(3),fMain:+Math.pow(fSup,0.7).toFixed(3),
     offshore_ms:+offshore.toFixed(3),peso:+w.toFixed(2),susc:+susc.toFixed(2)};
 }
+// Rango mostrado: se deriva del modelo nuevo, no del intervalo del modelo antiguo
+// (Oliver, 31-12-2026: «4-10 y 7 arriba y 6 abajo es un contrasentido»).
+// El rango es entre la visibilidad de fondo y la de superficie, redondeadas igual
+// que se muestran arriba/abajo, así ambas quedan siempre dentro del rango.
+// La incertidumbre/confianza se sigue mostrando en el detalle técnico; el intervalo
+// del modelo antiguo queda solo en el snapshot (payload.vis.base) para comparar.
+function visRange(split){
+  if(!split)return null;
+  const lo=Math.max(1,Math.round(Math.min(split.sup,split.fon)));
+  const hi=Math.max(lo,Math.round(Math.max(split.sup,split.fon)));
+  return {v:+((split.sup+split.fon)/2).toFixed(1),lo,hi};
+}
+const visRangeTxt=ve=>ve.lo===ve.hi?`${ve.lo}`:`${ve.lo}–${ve.hi}`;
 // Única visibilidad mostrada (cuadrícula, resumen del día y detalle salen de aquí).
 function visModel(p,D,i,dayIdx=0){
   const base=visEstim(p,D,i,dayIdx);if(!base)return null;
-  const split=visSplit(p,D,i,base);
+  const split0=visSplit(p,D,i,base);
   const W=refSerie(D);
-  const rf=radarFactor(p,split,RADAR[p.id],D.times[i],Date.now(),W?W.h[i]:null);
-  if(!rf)return {...base,split,base:{v:base.v,lo:base.lo,hi:base.hi,split},radar:null};
-  const v=Math.max(1,Math.min(30,base.v*rf.fMain));
-  const rel=base.v>0?(base.hi-base.lo)/(2*base.v):0.45;
-  const lo=Math.max(1,Math.round(v*(1-rel))),hi=Math.max(lo+1,Math.round(v*(1+rel)));
+  const rf=radarFactor(p,split0,RADAR[p.id],D.times[i],Date.now(),W?W.h[i]:null);
+  const split=rf&&split0?{...split0,sup:+Math.max(1,Math.min(30,split0.sup*rf.fSup)).toFixed(1),fon:+Math.max(1,Math.min(30,split0.fon*rf.fFon)).toFixed(1)}:split0;
+  const rg=visRange(split);
+  if(!rf){const vr=Math.round(rg?rg.v:base.v);return {...base,...(rg||{}),cat:vr>=12?0:vr>=6?1:2,txt:vr>=12?"buena":vr>=6?"media":"mala",split,base:{v:base.v,lo:base.lo,hi:base.hi,split:split0},radar:null}}
+  const v=rg?rg.v:Math.max(1,Math.min(30,base.v*rf.fMain));
+  const lo=rg?rg.lo:base.lo,hi=rg?rg.hi:base.hi;
   const vr=Math.round(v);
   const why=[...base.why];
   if(Math.abs(rf.fMain-1)>=0.03)why.push(rf.offshore_ms>0
@@ -934,8 +954,8 @@ function visModel(p,D,i,dayIdx=0){
     :`la corriente superficial del radar ICATMAR empuja hacia la cala (${RADAR[p.id].corriente.velocidad_cm_s} cm/s hacia el ${card(RADAR[p.id].corriente.direccion_deg)}): la mancha turbia tarda más en salir`);
   return {...base,v,lo,hi,cat:vr>=12?0:vr>=6?1:2,txt:vr>=12?"buena":vr>=6?"media":"mala",why,
     raw:base.raw*rf.fMain,
-    split:split?{...split,sup:+Math.max(1,Math.min(30,split.sup*rf.fSup)).toFixed(1),fon:+Math.max(1,Math.min(30,split.fon*rf.fFon)).toFixed(1)}:split,
-    base:{v:base.v,lo:base.lo,hi:base.hi,split},
+    split,
+    base:{v:base.v,lo:base.lo,hi:base.hi,split:split0},
     radar:{...rf,corriente:RADAR[p.id].corriente,oleaje:RADAR[p.id].oleaje||null}};
 }
 function radarTxt(p){
@@ -1313,7 +1333,7 @@ function windyGrid(D,idx,start){
   row("Periodo<br><small>s</small>",(c,r)=>{const ts=r.per.map(x=>x.t).filter(t=>t>0).sort((a,b)=>a-b),T=ts.length?ts[Math.floor(ts.length/2)]:0;return td(c,T?T.toFixed(1):"",T?`background:${wSc(T,SC_P)}`:"")});
   if(pl)row("Mar de fondo",(c,r)=>td(c,r.rch?`<span class="rch r${r.rch.lv}" title="Mar de fondo ${RECH_TXT[r.rch.lv]}">${RCH_SVG}</span>`:""));
   if(CORR[cur.id])row(`Corriente<br><small>${CORR[cur.id].ref} · nudos</small>`,c=>{const o=corrGet(cur.id,D.times[c.i]);return o?td(c,`${wArr((o.ref.d+180)%360)} ${o.ref.kn.toFixed(1).replace(".",",")}`,`background:${corrCol(o.ref.kn)}`):td(c,"·")});
-  row("Visib.<br><small>m</small>",c=>{const ve=visModel(cur,D,c.i,c.day);return td(c,ve?`${ve.lo}–${ve.hi}`:"",ve?`background:${ve.v>=15?"#d4f0ec":ve.v>=8?"#edf1df":"#efe0cd"}`:"")});
+  row("Visib.<br><small>m</small>",c=>{const ve=visModel(cur,D,c.i,c.day);return td(c,ve?visRangeTxt(ve):"",ve?`background:${ve.v>=15?"#d4f0ec":ve.v>=8?"#edf1df":"#efe0cd"}`:"")});
   return h+"</tbody>"}
 function render(){
   tabs();controls();
@@ -1398,8 +1418,8 @@ function detail(D,idx){
   <div class="glance"><dl>
    <dt>Veredicto</dt><dd><span class="verdict ${LV[lvD]}">${LVTXT[lvD]}</span></dd>
    <dt>${playa?"Ola en la cala":"Ola en mar abierto"}</dt><dd>${(playa?r.bl.he:r.bl.h).toFixed(1)} m del ${card(r.ref.domD??r.ref.d)}${r.ref.t?` · ${Math.round(r.ref.t)} s`:""}</dd>
-   <dt>Entrada / salida difíciles</dt><dd>${Math.round(r.risk.entrada*100)} % / ${Math.round(r.risk.salida*100)} %</dd>
-   ${ve0?`<dt>Visibilidad</dt><dd>${ve0.lo}–${ve0.hi} m · ~${Math.round(ve0.split.sup)} arriba · ~${Math.round(ve0.split.fon)} abajo</dd>`:""}
+   <dt>Entrada / salida</dt><dd>${riskPill("Entrada",r.risk.entrada)} ${riskPill("Salida",r.risk.salida)}</dd>
+   ${ve0?`<dt>Visibilidad</dt><dd>${visRangeTxt(ve0)} m · ~${Math.round(ve0.split.sup)} arriba · ~${Math.round(ve0.split.fon)} abajo</dd>`:""}
    <dt>Viento</dt><dd>${vientoNombre(r.wref.d)} ${Math.round(r.wref.w)} km/h del ${card(r.wref.d)}${r.wref.g>=r.wref.w+10?` · rachas ${Math.round(r.wref.g)}`:""}</dd>
    ${playa&&r.rch?`<dt>Mar de fondo</dt><dd>${RECH_TXT[r.rch.lv]}</dd>`:""}
    ${r.storm?`<dt>Tiempo</dt><dd>⛈️ tormenta prevista</dd>`:""}${r.windWarn?`<dt>Ojo</dt><dd>💨 ${esc(r.windWarn.txt)}</dd>`:""}
@@ -1421,7 +1441,7 @@ function detail(D,idx){
    ${(()=>{const w=D.wx?wxInfo(D.wx.code[i],D.wx.day[i]):null;return w?`<dt>Tiempo</dt><dd>${w.i} ${w.t}${D.wx.temp[i]!=null?` · ${Math.round(D.wx.temp[i])} °C`:""}</dd>`:""})()}
    <dt>Temperatura del agua</dt><dd>${D.sst[i]!=null?D.sst[i].toFixed(1)+" °C":"–"}</dd>
    <dt>Lluvia 48 h previas</dt><dd>${Math.round(r48)} mm</dd>
-   ${(()=>{const ve=visModel(cur,D,i,day);if(!ve)return "";const vs=ve.split;const S=SAT[cur.id];const K=visK(cur.id);return `<dt>Visibilidad estimada</dt><dd><strong>${ve.lo}–${ve.hi} m</strong> (${ve.txt}, confianza ${ve.conf})${ve.why.length?" · "+esc(ve.why.join(", ")):""}${K.n>=3?` · ajustada con ${K.n} registros`:""}</dd><dt>Superficie / fondo</dt><dd>~${Math.round(vs.sup)} m arriba · ~${Math.round(vs.fon)} m abajo · turbidez por energía 72 h: ${vs.turb}</dd>${radarTxt(cur)}${S?`<dt>Copernicus</dt><dd>${S.diario?`KD490 ${S.diario.kd.toFixed(3)} m⁻¹ el ${S.diario.fecha.slice(8)}/${S.diario.fecha.slice(5,7)}`:"sin dato reciente (nubes)"}${` · normal en ${MESES[+date.slice(5,7)-1]}: ${climMes(cur.id,date).toFixed(3)}`}${S.modelo&&S.modelo[date]?` · previsión del modelo para este día: ${S.modelo[date].toFixed(3)}`:""}${kdBar(climMes(cur.id,date),[S.diario?{v:S.diario.kd,k:"s",l:`Satélite (medido el ${S.diario.fecha.slice(8)}/${S.diario.fecha.slice(5,7)})`}:null,S.modelo&&S.modelo[date]?{v:S.modelo[date],k:"p",l:"Previsión del modelo para este día"}:null].filter(Boolean))}</dd>`:""}`})()}
+   ${(()=>{const ve=visModel(cur,D,i,day);if(!ve)return "";const vs=ve.split;const S=SAT[cur.id];const K=visK(cur.id);return `<dt>Visibilidad estimada</dt><dd><strong>${visRangeTxt(ve)} m</strong> (entre fondo y superficie; ${ve.txt}, confianza ${ve.conf})${ve.why.length?" · "+esc(ve.why.join(", ")):""}${K.n>=3?` · ajustada con ${K.n} registros`:""}</dd><dt>Superficie / fondo</dt><dd>~${Math.round(vs.sup)} m arriba · ~${Math.round(vs.fon)} m abajo · turbidez por energía 72 h: ${vs.turb}</dd>${radarTxt(cur)}${S?`<dt>Copernicus</dt><dd>${S.diario?`KD490 ${S.diario.kd.toFixed(3)} m⁻¹ el ${S.diario.fecha.slice(8)}/${S.diario.fecha.slice(5,7)}`:"sin dato reciente (nubes)"}${` · normal en ${MESES[+date.slice(5,7)-1]}: ${climMes(cur.id,date).toFixed(3)}`}${S.modelo&&S.modelo[date]?` · previsión del modelo para este día: ${S.modelo[date].toFixed(3)}`:""}${kdBar(climMes(cur.id,date),[S.diario?{v:S.diario.kd,k:"s",l:`Satélite (medido el ${S.diario.fecha.slice(8)}/${S.diario.fecha.slice(5,7)})`}:null,S.modelo&&S.modelo[date]?{v:S.modelo[date],k:"p",l:"Previsión del modelo para este día"}:null].filter(Boolean))}</dd>`:""}`})()}
    <dt>Entrada / salida difíciles</dt><dd><strong>${Math.round(r.risk.entrada*100)} % / ${Math.round(r.risk.salida*100)} %</strong> (salida probable entre ${Math.round(r.risk.salidaLo*100)}–${Math.round(r.risk.salidaHi*100)} % según acuerdo de modelos) · ola equivalente por energía ${r.risk.heq.toFixed(2)} m</dd>
    <dt>Acuerdo entre modelos</dt><dd><strong>${r.agree} de ${r.n}</strong> · confianza ${Math.round(r.conf*100)} %</dd>
   </dl>
