@@ -1257,14 +1257,16 @@ function tempGet(id,iso){if(!TEMP_D[id]){try{TEMP_D[id]=JSON.parse(localStorage.
   return {lv,sup:lv[0].dep<=2?lv[0].t:null,fondo:lv[lv.length-1].t,depF:lv[lv.length-1].dep,aprox:sl!==want?sl.slice(0,10):null}}
 const fC=v=>v.toFixed(1).replace(".",",");
 function tempTxt(id,iso){const o=tempGet(id,iso);if(!o)return TEMP_ING[id]?`<br>🌡️ <b>Agua por profundidad:</b> cargando el modelo de Copernicus…`:"";
-  let t=`<br>🌡️ <b>Agua</b> (modelo Copernicus, zona de 4 km${o.aprox?`; el modelo aún no llega a este día, dato del ${o.aprox.slice(8)}/${o.aprox.slice(5,7)}`:""}): `+o.lv.map(x=>x.dep<=2?`${fC(x.t)} °C en superficie`:`${fC(x.t)} °C a ${x.dep} m`).join(" · ")+".";
+  const hom=Math.max(...o.lv.map(x=>x.t))-Math.min(...o.lv.map(x=>x.t))<0.5;
+  let t=`<br>🌡️ <b>Agua</b> (modelo Copernicus MEDSEA 4,2 km${o.aprox?`; dato del ${o.aprox.slice(8)}/${o.aprox.slice(5,7)}`:""}): `+(hom?`columna mezclada, ~${Math.round(o.sup??o.fondo)} °C de superficie a ${o.depF} m (en invierno el modelo da casi la misma temperatura en todas las capas; no es una medida en la cala)`:o.lv.map(x=>x.dep<=2?`${fC(x.t)} °C en superficie`:`${fC(x.t)} °C a ${x.dep} m`).join(" · "))+".";
   let best=null;for(let k=1;k<o.lv.length;k++){const d=o.lv[k-1].t-o.lv[k].t;if(d>=2&&(!best||d>best.d))best={d,a:o.lv[k-1],b:o.lv[k]}}
   if(best)t+=` <b>Termoclina</b> entre ${best.a.dep} y ${best.b.dep} m: de ${fC(best.a.t)} a ${fC(best.b.t)} °C.`;
   t+=` Traje orientativo para ${o.depF} m: ${suitTxt(o.fondo)}.`;return t}
 const suitTxt=f=>f>=24?"3 mm":f>=20?"5 mm":f>=16?"7 mm o semiseco":"seco, o 7 mm con capucha y chaleco";
 // Fila compacta de agua/traje para el resumen único de la hora (el detalle por profundidades va al técnico).
 function tempRow(id,iso){const o=tempGet(id,iso);if(!o)return TEMP_ING[id]?`<dt>Agua</dt><dd>cargando Copernicus…</dd>`:"";
-  return `<dt>Agua</dt><dd>${o.sup!=null?`${fC(o.sup)} °C sup · `:""}${fC(o.fondo)} °C a ${o.depF} m · traje ${suitTxt(o.fondo)}</dd>`}
+  const hom=Math.max(...o.lv.map(x=>x.t))-Math.min(...o.lv.map(x=>x.t))<0.5;
+  return `<dt>Agua</dt><dd>${hom?`~${Math.round(o.sup??o.fondo)} °C, columna mezclada (modelo)`:`${o.sup!=null?`${fC(o.sup)} °C sup · `:""}${fC(o.fondo)} °C a ${o.depF} m`} · traje ${suitTxt(o.fondo)}</dd>`}
 
 // ---------- color del agua en la orilla según la webcam (de momento Mar Menuda): una medida al día entre 11 y 15 h, compartida con el grupo ----------
 const CAMCOL={tossa:{url:"https://g0.ipcamlive.com/player/snapshot.php?alias=645df42b35714",w:2560,near:[1170,694,1682,932],far:[900,260,1500,400]}};

@@ -13,3 +13,5 @@ assert(glance.includes('tempRow(cur.id'),'agua/traje compacto en el resumen');
 const tech=s.slice(s.indexOf('<details class="tech">'));
 assert(tech.includes('tempTxt(cur.id')&&tech.includes('camTxt(cur.id'),'detalle agua/webcam en el técnico');
 console.log('un solo resumen tests ok');
+assert(s.includes('columna mezclada'),'perfil homogéneo se presenta como columna mezclada');
+assert(s.includes('MEDSEA 4,2 km'),'fuente temperatura citada sin falsa precisión');

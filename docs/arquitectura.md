@@ -171,3 +171,19 @@ entrada, logbook y config no cambian.
   partes de entrada/salida y visibilidad superficie/fondo.
 - Detalle: fila «Geometría de la cala» con boca, fondo a 60 m, difracción si supera el
   1 % y nivel del mar. Semáforo, logbook, config y dirección sin cambios; Worker sin tocar.
+
+## Temperatura del agua por profundidad (2026-12-31i)
+- Fuente: Copernicus Marine MEDSEA_ANALYSISFORECAST_PHY_006_013, dataset
+  `cmems_mod_med_phy-tem_anfc_4.2km-3D_PT1H-m_202511`, variable `thetao`
+  (temperatura potencial), modelo 3D de 4,2 km con niveles verticales; se pide
+  por WMTS GetFeatureInfo sin credenciales, una petición por nivel
+  (1/10/20/30 m según punto, 50 m en Ullastres), muestra diaria 12 UTC.
+- Verificado el 31-12-2026 frente a Sant Feliu: 15,17988 °C a 1 m y
+  15,17990 °C a 30 m. No es la superficie replicada: es el perfil del modelo
+  en invierno, con la columna mezclada y valores casi idénticos por capa.
+- Presentación honesta: si el rango entre capas es <0,5 °C se muestra
+  «columna mezclada, ~15 °C de superficie a 30 m (modelo)», sin repetir el
+  decimal en cada profundidad. Con termoclina se muestran las capas reales.
+  Es modelo de zona 4 km, no medida en la cala; el traje es orientativo.
+- Contraste posible a futuro: temperatura de la boya de Cabo Begur
+  (Puertos del Estado) como medida real de superficie en el detalle técnico.
