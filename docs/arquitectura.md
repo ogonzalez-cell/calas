@@ -76,8 +76,12 @@ entrada, logbook y config no cambian.
   antelación (24 h ≈ 0,37; 48 h ≈ 0,10; a 3 días vuelve al modelo superficie/fondo).
   El asentamiento nocturno ya va en la dosis 72 h con memoria; la corriente de
   madrugada/primera hora decide si la mancha entra o sale antes de la inmersión.
-- Pendiente de decidir por Oliver: añadir foto automática a las 06:15-07:00 para
-  calibrar la decisión de mañana (hoy el cron guarda 08:00/10:00/12:00/16:00).
+- Foto de las 06:30 (aprobada por Oliver el 31-12-2026): crons UTC `30 4` y `30 5`
+  además del diario `15 5`; el Worker filtra por hora local Europe/Madrid y solo actúa
+  el disparo que cae a las 06:30 (verano 04:30 UTC, invierno 05:30 UTC), sin duplicados
+  en el cambio de hora. Guarda lo mismo que la foto diaria (5 modelos, 7 puntos,
+  válidos 08:00/10:00/12:00/16:00) más el dato radar ICATMAR de esa hora por punto,
+  reutilizando el endpoint interno `/radar`. Tests: `tests/foto-0630.test.mjs`.
 
 ## Auditoría 3D / geometría (31-12-2026, sin cambios de fórmula)
 
@@ -98,3 +102,30 @@ entrada, logbook y config no cambian.
   2. Sustrato por cala para dosis de turbidez y velocidad de asentamiento nocturno.
   3. Anchura efectiva + difracción dependiente de periodo en la boca.
   4. Salidas alternativas con su propio riesgo de salida.
+
+## Malla 3D y transectos (31-12-2026, v2026-12-31e, aprobado por Oliver)
+
+- Fuente: modelo topobatimétrico ICGC (LiDAR/sonda 2022-2024) con resolución nativa
+  de 1 m; la app incrusta muestreos 41x41 (4 m calas/Vedell, 9 m Ullastres, 3 m Boreas,
+  cota cuantizada a 0,25-0,5 m). Resamplear a 2 m cuadruplicaría los datos incrustados
+  para una ganancia visual menor; en su lugar la malla visual se subdivide x2
+  (81x81) con interpolación bilineal: suaviza facetas sin inventar relieve y sin
+  aumentar el peso de la página (index.html 245.072 -> 246.526 bytes, +0,6 %, casi
+  todo el código de transectos).
+- Transectos boca->entrada versionados en `data/transectos.json`, generados por
+  `scripts/transectos.mjs` desde las mallas incrustadas: perfil cada 4 m desde la
+  entrada hacia mar adentro, pendiente en la franja de rompiente (+1..-1 m) con nivel
+  del mar -0,3/0/+0,3 m (sin dato de marea en la app; rango típico mediterráneo) y
+  profundidad a 40/60/80 m. La pendiente del transecto confirma la medida de 5
+  perfiles: Port Salvi 0,166 vs 0,17; Mar Menuda 0,346 vs 0,33; Sa Tuna 0,125 vs 0,14;
+  Blanes 0,185 vs 0,17; Vedell 0,054 vs 0,05.
+- Alimenta el modelo de forma acotada: el runup de Stockdon usa la mezcla al 50 %
+  de la pendiente medida y la local del transecto, acotada a ±20 % de la medida.
+  Comparación antes/después en 6.525 casos sintéticos (H, T, acceso): el runup cambia
+  como máximo un 4,5 % y el nivel de mar de fondo solo en el 1,3 % de casos, pegados
+  al umbral. Snapshot: `payload.rech` guarda tb usada, tbBase, tbLocal y profBoca60.
+- Solo calculado, sin aplicar: profundidad de boca para difracción/shoaling (guardada
+  en snapshot y en el JSON) y rango de pendiente según nivel del mar. Aplicarlo al
+  color requiere calibración con partes reales y visto bueno de Oliver.
+- Sustrato por cala: sin fuente pública verificable localizada hoy; no se inventa.
+  Queda como propuesta (arena/roca/posidonia para turbidez y asentamiento).
