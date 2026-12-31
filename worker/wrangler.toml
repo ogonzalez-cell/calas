@@ -1,0 +1,16 @@
+name = "buceo-api"
+main = "buceo-api.js"
+compatibility_date = "2026-10-02"
+
+# KV existente del grupo. No crear uno nuevo sin migrar logs/config.
+[[kv_namespaces]]
+binding = "DATA"
+id = "d79409a9c67b44a58411ce0fdda63503"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "isr-calas"
+database_id = "c4fb6d60-70f0-45cc-a8c5-c2d6cd19a133"
+
+# Secretos/variables que ya existen en Cloudflare y NO van en GitHub:
+# AEMET_KEY, APP_PIN, ALLOWED_ORIGIN

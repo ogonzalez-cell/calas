@@ -1,0 +1,15 @@
+import worker from "../worker/buceo-api.js";
+import assert from "node:assert/strict";
+const calls=[];
+const env={APP_PIN:"1234",ALLOWED_ORIGIN:"https://example.github.io",DB:{prepare(sql){return{bind(...args){calls.push({sql,args});return{run:async()=>({success:true}),all:async()=>({results:[]})}}}}}};
+const req=(path,body,pin="1234")=>new Request("https://buceo-api.test"+path,{method:"POST",headers:{"Content-Type":"application/json","X-Pin":pin},body:JSON.stringify(body)});
+let r=await worker.fetch(req("/forecasts",{id:"f1",point_id:"sfg",valid_at:"2027-01-01T10:00"},""),env,{waitUntil(){}});
+assert.equal(r.status,401);
+r=await worker.fetch(req("/forecasts",{id:"f1",point_id:"sfg",valid_at:"2027-01-01T10:00",entry_level:1,payload:{a:1}}),env,{waitUntil(){}});
+assert.equal(r.status,200);
+r=await worker.fetch(req("/observations",{id:"o1",point_id:"sfg",observed_at:"2027-01-01T10:05:00Z",entry_difficulty:3,visibility_bottom_m:4}),env,{waitUntil(){}});
+assert.equal(r.status,200);
+r=await worker.fetch(req("/forecasts",{id:"f2",point_id:"sfg",valid_at:"2027-01-01T10:00"}),{APP_PIN:"1234"},{waitUntil(){}});
+assert.equal(r.status,503);
+assert.equal(calls.length,2);
+console.log("worker calibration tests ok");
