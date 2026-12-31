@@ -59,8 +59,13 @@ td.day{font-weight:600;white-space:nowrap;padding-right:8px}td.day small{display
 .wxd{font-size:13px;white-space:nowrap}
 .cell[aria-pressed="true"]{box-shadow:0 0 0 3px var(--ink)}
 .cell.storm{box-shadow:inset 0 0 0 3px #7A1F14}.cell.storm[aria-pressed="true"]{box-shadow:inset 0 0 0 3px #7A1F14,0 0 0 3px var(--ink)}
-.detail dl{display:grid;grid-template-columns:1fr auto;gap:4px 14px;margin:8px 0}.detail dt{color:var(--muted)}.detail dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
-.mt{font-size:13px;min-width:0}.mt td,.mt th{padding:3px 6px}.mt td{font-variant-numeric:tabular-nums}
+.detail dl{display:grid;grid-template-columns:minmax(105px,auto) 1fr;gap:5px 12px;margin:8px 0}.detail dt{color:var(--muted);overflow-wrap:anywhere}.detail dd{margin:0;font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere;min-width:0}
+.glance{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0;background:var(--foam)}
+.glance dl{margin:0}.glance dd{font-weight:600}
+.verdict{display:inline-block;font:700 17px "Barlow Condensed",sans-serif;border-radius:7px;padding:2px 10px;color:#fff;background:var(--go)}.verdict.warn{background:var(--warn);color:#2A1E00}.verdict.stop{background:var(--stop)}
+details.tech{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}details.tech>summary{font:600 16px "Barlow Condensed",sans-serif;color:var(--posidonia);padding:6px 0}
+.mt{font-size:13px;min-width:0;width:100%}.mt td,.mt th{padding:3px 6px;overflow-wrap:anywhere}.mt td{font-variant-numeric:tabular-nums}
+@media (max-width:640px){.detail dl{grid-template-columns:minmax(92px,auto) 1fr;gap:5px 9px;font-size:14px}.mt{font-size:12px}.mt td,.mt th{padding:3px 4px}}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:-1px}
 .reasons{margin:8px 0 0;padding-left:18px}
 .status{font-size:13px;color:var(--muted);margin:0 0 10px}
@@ -337,7 +342,7 @@ body.plan main,body.plan header .sub{display:none!important}
   </section>
 </div>
 <script>
-const APP_VERSION="2026-12-31f"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
+const APP_VERSION="2026-12-31g"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
 const HOURS=[7,8,9,10,11,12,13,16,20];
 const WAVE_MODELS=[["ecmwf_wam025","ECMWF"],["meteofrance_wave","Météo-France"],["ewam","DWD Europa"],["gwam","DWD global"],["ncep_gfswave025","NOAA GFS"]];
 const WIND_MODELS=[["ecmwf_ifs025","ECMWF"],["meteofrance_arome_france_hd","AROME 1,3 km"],["icon_eu","ICON-EU"],["meteofrance_arpege_europe","ARPEGE"],["gfs_seamless","GFS"]];
@@ -1386,9 +1391,21 @@ function detail(D,idx){
   const i=sel??firstFut(D,idx),day=sel==null?Math.floor(idx.indexOf(i)/HOURS.length):selDay,r=evalAt(cur,i,day);compass(r);if(!r){$("detail").innerHTML="";$("cexp").innerHTML="";return}
   saveForecastSnapshot(cur,D,i,day,r);
   const date=D.times[i].slice(0,10),hr=+D.times[i].slice(11,13),dt=new Date(date+"T12:00:00"),a=aemetFor(cur,date,hr),r48=rain48(D,date),playa=cur.tipo==="playa";
-  $("cexp").innerHTML=explica(cur,r,dt,hr)+tempTxt(cur.id,D.times[i])+camTxt(cur.id);$("cexp3d").innerHTML=$("cexp").innerHTML+corrTxt(cur.id,D.times[i]);/* con 3D, la explicación va bajo el dibujo */
+  const expFull=explica(cur,r,dt,hr),ve0=visModel(cur,D,i,day);let lvD=r.lv;if(a&&a.lv!=null){if(a.lv===2&&lvD<2)lvD=2;else if(a.lv===1&&lvD===0)lvD=1}
+  $("cexp").innerHTML=`<b>${DIAS[dt.getDay()]} ${dt.getDate()}, ${hr}:00</b> · <span class="verdict ${LV[lvD]}">${LVTXT[lvD]}</span><br>🌊 ${playa?`Ola en la cala ~${r.bl.he.toFixed(1)} m`:`Ola en mar abierto ${r.bl.h.toFixed(1)} m`} · 💨 ${vientoNombre(r.wref.d)} ${Math.round(r.wref.w)} km/h del ${card(r.wref.d)}${r.storm?`<br>⛈️ <b>Tiempo:</b> tormenta prevista a esta hora.`:""}${r.windWarn?`<br>💨 <b>Ojo al viento:</b> ${esc(r.windWarn.txt)}.`:""}`+tempTxt(cur.id,D.times[i])+camTxt(cur.id);$("cexp3d").innerHTML=$("cexp").innerHTML+corrTxt(cur.id,D.times[i]);
   window._r3=r;window._r3t=D.times[i];window._r3w=`${DIAS[dt.getDay()]} ${dt.getDate()}, ${hr}:00`;if(V3&&V3.id===cur.id){upd3D(r);corr3D()}
   $("detail").innerHTML=`<h2>${DIAS[dt.getDay()]} ${dt.getDate()}, ${hr}:00${sel===null?" (toca una casilla)":""}</h2>
+  <div class="glance"><dl>
+   <dt>Veredicto</dt><dd><span class="verdict ${LV[lvD]}">${LVTXT[lvD]}</span></dd>
+   <dt>${playa?"Ola en la cala":"Ola en mar abierto"}</dt><dd>${(playa?r.bl.he:r.bl.h).toFixed(1)} m del ${card(r.ref.domD??r.ref.d)}${r.ref.t?` · ${Math.round(r.ref.t)} s`:""}</dd>
+   <dt>Entrada / salida difíciles</dt><dd>${Math.round(r.risk.entrada*100)} % / ${Math.round(r.risk.salida*100)} %</dd>
+   ${ve0?`<dt>Visibilidad</dt><dd>${ve0.lo}–${ve0.hi} m · ~${Math.round(ve0.split.sup)} arriba · ~${Math.round(ve0.split.fon)} abajo</dd>`:""}
+   <dt>Viento</dt><dd>${vientoNombre(r.wref.d)} ${Math.round(r.wref.w)} km/h del ${card(r.wref.d)}${r.wref.g>=r.wref.w+10?` · rachas ${Math.round(r.wref.g)}`:""}</dd>
+   ${playa&&r.rch?`<dt>Mar de fondo</dt><dd>${RECH_TXT[r.rch.lv]}</dd>`:""}
+   ${r.storm?`<dt>Tiempo</dt><dd>⛈️ tormenta prevista</dd>`:""}${r.windWarn?`<dt>Ojo</dt><dd>💨 ${esc(r.windWarn.txt)}</dd>`:""}
+  </dl></div>
+  <details class="tech"><summary>Ver detalle técnico</summary>
+  <p class="cexp">${expFull}</p>
   <table class="mt"><thead><tr><th>Modelo de oleaje</th><th>Mar abierto</th>${playa?"<th>Entra</th><th>En la cala</th>":""}<th></th></tr></thead><tbody>
   ${r.per.map(p=>`<tr${p.m===r.ref.m?' style="font-weight:600"':""}><td>${nameOf(p.m)}${p.m===r.ref.m?" (referencia)":""}</td><td>${p.h.toFixed(2)} m · ${(p.t||0).toFixed(1)} s · ${card(p.d)}</td>${playa?`<td>${Math.round(p.f*100)} %</td><td>${p.he.toFixed(2)} m</td>`:""}<td><span class="dot" style="background:var(--${LV[p.lv]})"></span></td></tr>`).join("")}
   <tr style="font-weight:700;border-top:2px solid var(--line)"><td>Media ponderada (decide el color)</td><td>${r.bl.h.toFixed(2)} m</td>${playa?`<td></td><td>${r.bl.he.toFixed(2)} m</td>`:""}<td><span class="dot" style="background:var(--${LV[lvOpenOr(r)]})"></span></td></tr>
@@ -1409,6 +1426,7 @@ function detail(D,idx){
    <dt>Acuerdo entre modelos</dt><dd><strong>${r.agree} de ${r.n}</strong> · confianza ${Math.round(r.conf*100)} %</dd>
   </dl>
   <ul class="reasons">${r.why.map(([l,t])=>`<li style="color:${["var(--go)","#A97A00","var(--stop)"][l]}">${t}</li>`).join("")}${a&&a.lv!=null&&a.lv>r.lv?`<li>AEMET da oleaje ${esc(a.txt)} para esta franja.</li>`:""}</ul>
+  </details>
   <p class="note">Estimación orientativa: no sustituye a mirar el mar en el propio punto ni al criterio del guía o del patrón. Versión ${APP_VERSION}.</p>`;
 }
 const A_name=()=>aemetData[cur.id]?esc(aemetData[cur.id].nombre)+(aemetData[cur.id].stale?" · última previsión guardada":""):cur.aemet?(AEMET_KEY_BAD?"clave de AEMET caducada":"AEMET no responde ahora"):"sin playa asignada";
