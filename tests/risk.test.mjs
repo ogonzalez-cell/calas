@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";import fs from "node:fs";
+const html=fs.readFileSync("index.html","utf8");
+const fn=html.match(/function riskCalc[\s\S]*?\n}\nfunction evalAt/)[0].replace(/\nfunction evalAt$/,"");
+const acceso=()=> "facil"; const riskCalc=eval(fn+"; riskCalc");
+const p={tipo:"playa",id:"x"};
+const corta=riskCalc(p,{h:.5,he:.5},{t:3,comps:[{e:.5,t:3}]},null,{l:0},.8);
+const larga=riskCalc(p,{h:.5,he:.5},{t:9,comps:[{e:.5,t:9}]},null,{l:0},.8);
+assert.ok(larga.heq>corta.heq && larga.salida>corta.salida,"ola larga pesa más");
+assert.ok(larga.salida>=larga.entrada,"salida no más fácil que entrada");
+const calma=riskCalc(p,{h:.1,he:.1},{t:4,comps:[{e:.1,t:4}]},null,{l:0},.9);
+assert.ok(calma.salida<0.2);
+console.log("risk tests ok",{corta,larga,calma});
