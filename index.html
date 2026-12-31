@@ -337,7 +337,7 @@ body.plan main,body.plan header .sub{display:none!important}
   </section>
 </div>
 <script>
-const APP_VERSION="2026-12-31a"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
+const APP_VERSION="2026-12-31b"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
 const HOURS=[7,8,9,10,11,12,13,16,20];
 const WAVE_MODELS=[["ecmwf_wam025","ECMWF"],["meteofrance_wave","Météo-France"],["ewam","DWD Europa"],["gwam","DWD global"],["ncep_gfswave025","NOAA GFS"]];
 const WIND_MODELS=[["ecmwf_ifs025","ECMWF"],["meteofrance_arome_france_hd","AROME 1,3 km"],["icon_eu","ICON-EU"],["meteofrance_arpege_europe","ARPEGE"],["gfs_seamless","GFS"]];
@@ -551,6 +551,21 @@ function compAt(p,D,i){
     out.push({k,h,t:x.t[i],d,f:p.tipo==="playa"&&d!=null?exposure(d,p,x.t[i]):1})}
   return out.length?out:null;
 }
+// Fase 2: energía y riesgo separado de entrada/salida. No cambia el color: da la probabilidad que luego se calibra con los partes.
+function riskCalc(p,bl,ref,rch,we,conf){
+  const he=p.tipo==="playa"?(bl.he??bl.h):bl.h,T=ref.t||5;
+  const comps=(ref.comps||[]).map(c=>({e:(c.e??c.h),t:c.t||T}));
+  const energia=comps.length?comps.reduce((s,c)=>s+c.e*c.e*(c.t||5),0):he*he*T; // ∝ H²·T dentro de la cala
+  const heq=Math.sqrt(energia/5); // altura equivalente a 5 s: una ola larga pesa más que una corta de igual altura
+  const surge=rch?rch.rv:0,ac=rch?rch.ac:acceso(p),accK=ac==="dificil"?0.55:ac==="medio"?0.25:0;
+  const sig=x=>1/(1+Math.exp(-x));
+  const base=-3.2+3.4*heq+1.15*surge+0.55*(we?we.l:0)+accK;
+  const entrada=sig(base),salida=sig(base+0.45+0.85*surge+(ac==="dificil"?0.35:0)); // salir cuesta más: cansancio, equipo y mar de fondo empujando
+  const inc=1-(conf??0.7);
+  return {energia:+energia.toFixed(3),heq:+heq.toFixed(2),entrada:+entrada.toFixed(2),salida:+salida.toFixed(2),
+    entradaLo:+sig(base-1.2*inc).toFixed(2),entradaHi:+sig(base+1.2*inc).toFixed(2),
+    salidaLo:+sig(base+0.45+0.85*surge-1.2*inc).toFixed(2),salidaHi:+sig(base+0.45+0.85*surge+1.2*inc).toFixed(2)};
+}
 function evalAt(p,i,dayIdx){
   const D=DATA[p.id];if(!D)return null;const K=learnedK(p.id).k;
   const per=[];
@@ -593,7 +608,8 @@ function evalAt(p,i,dayIdx){
   // la tormenta no cambia el color (el color es solo el mar): se marca aparte como aviso del tiempo
   const storm=!!(D.wx&&D.wx.code[i]>=95);
   if(storm)why.push([2,"Tormenta prevista: el mar permite entrar, pero con rayos y rachas el tiempo aconseja no ir"]);
-  return {lv,ref,per,W,wref,we,conf,agree,why,n:per.length,storm,windWarn:we.warn||null,bl,rch};
+  const risk=riskCalc(p,bl,ref,rch,we,conf);
+  return {lv,ref,per,W,wref,we,conf,agree,why,n:per.length,storm,windWarn:we.warn||null,bl,rch,risk};
 }
 const VIENTOS=["tramuntana","gregal","llevant","xaloc","migjorn","garbí","ponent","mestral"];
 const vientoNombre=d=>d==null?"":VIENTOS[Math.round(d/45)%8];
@@ -1218,7 +1234,7 @@ function saveForecastSnapshot(p,D,i,day,r){
   const id=`${p.id}|${valid}|${bucket}|${APP_VERSION}`;
   if(_snapSent.has(id))return;_snapSent.add(id);store.set("calas4-snap-sent",[..._snapSent].slice(-500));
   const ve=visEstim(p,D,i,day);
-  srv("/forecasts",{method:"POST",body:JSON.stringify({id,created_at:new Date().toISOString(),valid_at:valid,point_id:p.id,lead_hours:+lead.toFixed(1),entry_level:r.lv,wave_inside_m:r.bl.he,wave_outside_m:r.bl.h,period_s:r.ref.t,direction_deg:r.ref.domD??r.ref.d,wind_kmh:r.wref.w,wind_gust_kmh:r.wref.g,visibility_min_m:ve?ve.lo:null,visibility_max_m:ve?ve.hi:null,visibility_confidence:ve?ve.conf:null,payload:{version:APP_VERSION,conf:r.conf,agree:r.agree,n:r.n,storm:r.storm,rech:r.rch,models:r.per.map(x=>({m:x.m,h:x.h,he:x.he,t:x.t,d:x.d,lv:x.lv})),windModels:r.W,comps:r.ref.comps||null,vis:ve?{v:ve.v,why:ve.why}:null}})}).catch(()=>{});
+  srv("/forecasts",{method:"POST",body:JSON.stringify({id,created_at:new Date().toISOString(),valid_at:valid,point_id:p.id,lead_hours:+lead.toFixed(1),entry_level:r.lv,entry_probability:r.risk?r.risk.salida:null,wave_inside_m:r.bl.he,wave_outside_m:r.bl.h,period_s:r.ref.t,direction_deg:r.ref.domD??r.ref.d,wind_kmh:r.wref.w,wind_gust_kmh:r.wref.g,visibility_min_m:ve?ve.lo:null,visibility_max_m:ve?ve.hi:null,visibility_confidence:ve?ve.conf:null,payload:{version:APP_VERSION,risk:r.risk,conf:r.conf,agree:r.agree,n:r.n,storm:r.storm,rech:r.rch,models:r.per.map(x=>({m:x.m,h:x.h,he:x.he,t:x.t,d:x.d,lv:x.lv})),windModels:r.W,comps:r.ref.comps||null,vis:ve?{v:ve.v,why:ve.why}:null}})}).catch(()=>{});
 }
 function detail(D,idx){
   const i=sel??firstFut(D,idx),day=sel==null?Math.floor(idx.indexOf(i)/HOURS.length):selDay,r=evalAt(cur,i,day);compass(r);if(!r){$("detail").innerHTML="";$("cexp").innerHTML="";return}
@@ -1242,6 +1258,7 @@ function detail(D,idx){
    <dt>Temperatura del agua</dt><dd>${D.sst[i]!=null?D.sst[i].toFixed(1)+" °C":"–"}</dd>
    <dt>Lluvia 48 h previas</dt><dd>${Math.round(r48)} mm</dd>
    ${(()=>{const ve=visEstim(cur,D,i,day);if(!ve)return "";const S=SAT[cur.id];const K=visK(cur.id);return `<dt>Visibilidad estimada</dt><dd><strong>${ve.lo}–${ve.hi} m</strong> (${ve.txt}, confianza ${ve.conf})${ve.why.length?" · "+esc(ve.why.join(", ")):""}${K.n>=3?` · ajustada con ${K.n} registros`:""}</dd>${S?`<dt>Copernicus</dt><dd>${S.diario?`KD490 ${S.diario.kd.toFixed(3)} m⁻¹ el ${S.diario.fecha.slice(8)}/${S.diario.fecha.slice(5,7)}`:"sin dato reciente (nubes)"}${` · normal en ${MESES[+date.slice(5,7)-1]}: ${climMes(cur.id,date).toFixed(3)}`}${S.modelo&&S.modelo[date]?` · previsión del modelo para este día: ${S.modelo[date].toFixed(3)}`:""}${kdBar(climMes(cur.id,date),[S.diario?{v:S.diario.kd,k:"s",l:`Satélite (medido el ${S.diario.fecha.slice(8)}/${S.diario.fecha.slice(5,7)})`}:null,S.modelo&&S.modelo[date]?{v:S.modelo[date],k:"p",l:"Previsión del modelo para este día"}:null].filter(Boolean))}</dd>`:""}`})()}
+   <dt>Entrada / salida difíciles</dt><dd><strong>${Math.round(r.risk.entrada*100)} % / ${Math.round(r.risk.salida*100)} %</strong> (salida probable entre ${Math.round(r.risk.salidaLo*100)}–${Math.round(r.risk.salidaHi*100)} % según acuerdo de modelos) · ola equivalente por energía ${r.risk.heq.toFixed(2)} m</dd>
    <dt>Acuerdo entre modelos</dt><dd><strong>${r.agree} de ${r.n}</strong> · confianza ${Math.round(r.conf*100)} %</dd>
   </dl>
   <ul class="reasons">${r.why.map(([l,t])=>`<li style="color:${["var(--go)","#A97A00","var(--stop)"][l]}">${t}</li>`).join("")}${a&&a.lv!=null&&a.lv>r.lv?`<li>AEMET da oleaje ${esc(a.txt)} para esta franja.</li>`:""}</ul>
