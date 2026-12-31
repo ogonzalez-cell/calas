@@ -2,6 +2,9 @@ name = "buceo-api"
 main = "buceo-api.js"
 compatibility_date = "2026-10-02"
 
+[triggers]
+crons = ["15 5 * * *"]
+
 # KV existente del grupo. No crear uno nuevo sin migrar logs/config.
 [[kv_namespaces]]
 binding = "DATA"
