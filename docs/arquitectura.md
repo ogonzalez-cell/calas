@@ -44,3 +44,57 @@ Decisión de Oliver (31-12-2026): **GitHub como casa del código y Cloudflare co
 - Ningún PIN, clave AEMET ni token en GitHub.
 - Secretos solo en Cloudflare.
 - Cambios en rama y revisión antes de fusionar a `main`.
+
+## Visibilidad con radar HF de ICATMAR (31-12-2026, v2026-12-31d)
+
+Decisión de Oliver: la visibilidad mostrada (cuadrícula, resumen del día y detalle, una
+sola) es el modelo superficie/fondo (lluvia 72 h + dosis de energía 72 h) corregido por
+el transporte de la corriente superficial real del radar HF de ICATMAR. El modelo sin
+radar queda como respaldo automático (sin PIN, error o dato de más de 6 h) y se guarda
+en el snapshot (`payload.vis.base`) junto a la nueva y a los datos radar usados, para
+comparar aciertos con los partes superficie/fondo. No se muestra duplicado. Semáforo de
+entrada, logbook y config no cambian.
+
+- Endpoint Worker `GET /radar?lat=&lon=` con el mismo PIN (`X-Pin`), caché 15 min.
+- Corrientes L3 GeoJSON horario UTC:
+  `https://www.icatmar.cat/data/observational/hf_radar/currents/L3/geojson/{AAAA}/{MM}/TOTL_CATS_{AAAA}_{MM}_{DD}_{HH}00.geojson`
+  (espejo `icatmar.github.io`, misma ruta). Latencia >1 h: se prueban horas hacia atrás.
+  `var_data[0]=U`, `[1]=V` en m/s (comprobado con datos reales; `[2]/[3]` varianzas,
+  `[4]` GDOP, `[6..10]` QC). Media ponderada por inversa de distancia de celdas a
+  ≤15 km (malla ~3 km con huecos costeros: Sant Feliu ~12 km a la celda más cercana,
+  Blanes ~4 km sin antena propia entre Tossa y Arenys).
+- Oleaje por antena (BEGU/TOSS), fichero mensual `.wls` cada 10 min:
+  `.../waves/{ANTENA}/WVLM_{ANTENA}_{AAAA}_{MM}_01_0000.wls`. Se lee la cola, se filtra
+  el 999; si la antena cercana viene sin dato (TOSS el 31-12-2026), se usa la otra.
+- Licencia CC BY 4.0: citar ICATMAR (la app lo hace en el detalle). Uso comercial
+  requeriría contactar antes con ICATMAR según sus condiciones.
+- Factor de transporte: componente de la corriente según la orientación de la boca.
+  Saliente limpia, entrante enturbia/recupera más lento. Acotado 0,75-1,30 en
+  superficie, raíz en fondo; oleaje radar vs modelo ±15 % en fondo. Susceptibilidad
+  según turbidez presente (lluvia/dosis): sin mancha que mover, apenas corrige.
+- Inmersiones de mañana: peso pleno 07:00-13:00 locales, decae por la tarde y con la
+  antelación (24 h ≈ 0,37; 48 h ≈ 0,10; a 3 días vuelve al modelo superficie/fondo).
+  El asentamiento nocturno ya va en la dosis 72 h con memoria; la corriente de
+  madrugada/primera hora decide si la mancha entra o sale antes de la inmersión.
+- Pendiente de decidir por Oliver: añadir foto automática a las 06:15-07:00 para
+  calibrar la decisión de mañana (hoy el cron guarda 08:00/10:00/12:00/16:00).
+
+## Auditoría 3D / geometría (31-12-2026, sin cambios de fórmula)
+
+- Bien: perfil de boca OSM cada 5° con energía direccional Mitsuyasu-Goda (s=10/25);
+  orientaciones guardadas coherentes con el perfil; pendientes de batida medidas en
+  ICGC (LiDAR/sonda 2022-2024, 5 perfiles/cala) en `PENDIENTE`; Stockdon con rampa por
+  periodo; Banyera como poza con umbrales calibrados en días reales; acceso difícil
+  ×2,5 en Port Salvi; mallas 3D 41×41 (4 m en calas, 9 m Ullastres, 3 m Boreas) solo
+  visuales, no alimentan el modelo.
+- Aproximación gruesa: la malla 3D no se usa para pendiente local ni transectos; una
+  sola pendiente por cala sin nivel del mar/marea; sin sustrato (arena/roca/posidonia)
+  para turbidez/asentamiento; difracción solo vía perfil angular, sin anchura efectiva
+  de boca ni profundidad en la boca (shoaling/refracción); sombra direccional con dos
+  valores de s fijos; sin puntos de salida alternativos.
+- Mejoras priorizadas propuestas (requieren aprobación si tocan el color):
+  1. Transectos batimétricos reales boca→entrada desde la malla ICGC: pendiente local
+     en la franja de rompiente según nivel del mar y profundidad en la boca.
+  2. Sustrato por cala para dosis de turbidez y velocidad de asentamiento nocturno.
+  3. Anchura efectiva + difracción dependiente de periodo en la boca.
+  4. Salidas alternativas con su propio riesgo de salida.

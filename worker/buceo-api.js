@@ -87,6 +87,98 @@ export default {
         return res;
       }
 
+      // ---------- Radar HF ICATMAR (corrientes + oleaje, requiere PIN) ----------
+      // Ficheros estáticos públicos de ICATMAR (CC BY 4.0, citar la fuente).
+      // Corrientes L3: GeoJSON horario UTC, malla ~3 km, latencia >1 h: se prueban
+      // horas hacia atrás como hace su visor. var_data[0]=U este y [1]=V norte en m/s
+      // (comprobado con datos reales: valores típicos 0,05-0,6; [2]/[3] son varianzas,
+      // [4] GDOP y [6..10] banderas QC, no magnitud/dirección). Magnitud y dirección
+      // se calculan aquí desde U/V.
+      // Oleaje por antena: fichero mensual .wls cada 10 min (BEGU/TOSS); se lee la cola
+      // y se filtra el 999 de "sin dato" (TOSS puede venir todo 999: se prueba la otra).
+      if (path === "/radar" && req.method === "GET") {
+        if (!authed()) return json({ error: "PIN incorrecto" }, 401);
+        const lat = +url.searchParams.get("lat"), lon = +url.searchParams.get("lon");
+        if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180)
+          return json({ error: "Parámetros no válidos" }, 400);
+        const cache = caches.default;
+        const ckey = new Request(`https://cache.local/radar/${lat.toFixed(2)}/${lon.toFixed(2)}`);
+        const hit = await cache.match(ckey);
+        if (hit) { const r = new Response(hit.body, hit); Object.entries(cors).forEach(([k, v]) => r.headers.set(k, v)); return r; }
+        const distKm = (a1, o1, a2, o2) => Math.hypot((a2 - a1) * 110.57, (o2 - o1) * 111.32 * Math.cos((a1 + a2) / 2 * Math.PI / 180));
+        const pad = n => String(n).padStart(2, "0");
+        const hosts = ["https://www.icatmar.cat/", "https://icatmar.github.io/"];
+        let corriente = null;
+        for (let back = 0; back <= 7 && !corriente; back++) {
+          const t = new Date(Date.now() - back * 36e5); t.setUTCMinutes(0, 0, 0);
+          const rel = `data/observational/hf_radar/currents/L3/geojson/${t.getUTCFullYear()}/${pad(t.getUTCMonth() + 1)}/TOTL_CATS_${t.getUTCFullYear()}_${pad(t.getUTCMonth() + 1)}_${pad(t.getUTCDate())}_${pad(t.getUTCHours())}00.geojson`;
+          for (const host of hosts) {
+            try {
+              const r = await fetch(host + rel, { headers: { "User-Agent": "ISR-buceo (app del grupo)" } });
+              if (!r.ok) continue;
+              const j = await r.json();
+              // Media ponderada por inversa de distancia de las celdas válidas a <=15 km:
+              // la malla tiene huecos junto a la costa (p. ej. Sant Feliu, celda más cercana ~12 km).
+              let sw = 0, su = 0, sv = 0, n = 0, dmin = 1e9, gdop = null;
+              for (const f of (j.features || [])) {
+                const c = f.geometry && f.geometry.coordinates, v = f.properties && f.properties.var_data;
+                if (!c || !v || !isFinite(v[0]) || !isFinite(v[1]) || Math.abs(v[0]) > 3 || Math.abs(v[1]) > 3) continue;
+                const d = distKm(lat, lon, c[1], c[0]);
+                if (d > 15) continue;
+                const w = 1 / (1 + d * d);
+                sw += w; su += w * v[0]; sv += w * v[1]; n++;
+                if (d < dmin) { dmin = d; gdop = isFinite(v[4]) ? +v[4].toFixed(2) : null; }
+              }
+              if (!n) continue;
+              const u = su / sw, vv = sv / sw;
+              corriente = {
+                u_ms: +u.toFixed(3), v_ms: +vv.toFixed(3),
+                velocidad_cm_s: Math.round(Math.hypot(u, vv) * 100),
+                direccion_deg: Math.round((Math.atan2(u, vv) * 180 / Math.PI + 360) % 360), // hacia dónde va
+                hora_utc: t.toISOString(), edad_h: +((Date.now() - t) / 36e5).toFixed(1),
+                distancia_km: +dmin.toFixed(1), celdas: n, gdop
+              };
+              break;
+            } catch (e) { /* se prueba el espejo / la hora anterior */ }
+          }
+        }
+        // Oleaje radar: antena más cercana primero; si viene sin dato válido, la otra.
+        const ANT = [["BEGU", 41.9671667, 3.2305333], ["TOSS", 41.7157, 2.9339]]
+          .sort((a, b) => distKm(lat, lon, a[1], a[2]) - distKm(lat, lon, b[1], b[2]));
+        let oleaje = null;
+        for (const [ant] of ANT) {
+          if (oleaje) break;
+          for (let mesBack = 0; mesBack <= 1 && !oleaje; mesBack++) {
+            const t = new Date(); t.setUTCDate(1); t.setUTCMonth(t.getUTCMonth() - mesBack);
+            const rel = `data/observational/hf_radar/waves/${ant}/WVLM_${ant}_${t.getUTCFullYear()}_${pad(t.getUTCMonth() + 1)}_01_0000.wls`;
+            for (const host of hosts) {
+              try {
+                const r = await fetch(host + rel, { headers: { "User-Agent": "ISR-buceo (app del grupo)", Range: "bytes=-131072" } });
+                if (!r.ok) continue;
+                const cola = (await r.text()).slice(-131072);
+                const lineas = cola.split("\n");
+                for (let k = lineas.length - 1; k >= 0; k--) {
+                  const c = lineas[k].trim().split(/\s+/);
+                  if (c.length < 22 || c[0].startsWith("%")) continue;
+                  const hs = +c[1], per = +c[2], dir = +c[3];
+                  if (!isFinite(hs) || hs >= 99 || hs < 0 || hs > 10 || !isFinite(per) || per < 1 || per > 20) continue;
+                  const hora = new Date(Date.UTC(+c[16], +c[17] - 1, +c[18], +c[19], +c[20], +c[21] || 0));
+                  if (isNaN(hora) || Date.now() - hora > 6 * 36e5) break; // último válido ya es viejo
+                  oleaje = { antena: ant, hs_m: hs, periodo_s: per, direccion_deg: isFinite(dir) ? dir : null, hora_utc: hora.toISOString(), edad_h: +((Date.now() - hora) / 36e5).toFixed(1) };
+                  break;
+                }
+                if (oleaje) break;
+              } catch (e) { /* espejo / mes anterior */ }
+            }
+          }
+        }
+        if (!corriente && !oleaje) return json({ error: "Radar ICATMAR sin datos ahora" }, 503);
+        const res = new Response(JSON.stringify({ ok: true, fuente: "ICATMAR radar HF (CC BY 4.0)", corriente, oleaje }),
+          { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "max-age=900", ...cors } });
+        ctx.waitUntil(cache.put(ckey, res.clone()));
+        return res;
+      }
+
       // ---------- Calibración entrada/visibilidad (D1, requiere PIN) ----------
       if (path === "/forecasts" || path === "/observations" || path === "/calibration/summary") {
         if (!authed()) return json({ error: "PIN incorrecto" }, 401);
