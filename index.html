@@ -215,7 +215,6 @@ body.plan main,body.plan header .sub{display:none!important}
     <p class="note" id="ptipo"></p>
     <svg class="compass" id="compass" viewBox="-110 -110 220 220" role="img" aria-label="Dibujo de la cala: zona azul, mar abierto; zona marrón, tierra; línea ondulada, de dónde vienen las olas; flecha gris, de dónde viene el viento"></svg>
     <div class="legend"><span id="lg-boca"><i style="background:var(--sea)"></i>Mar abierto (boca)</span><span id="lg-tierra"><i style="background:var(--land)"></i>Tierra</span><span><svg width="24" height="10" aria-hidden="true"><path d="M1 5 Q4 0 7 5 T13 5 T19 5" stroke="var(--waveln)" fill="none" stroke-width="2"/><polygon points="23,5 18,2 18,8" fill="var(--waveln)"/></svg>Olas</span><span><svg width="24" height="10" aria-hidden="true"><line x1="1" y1="5" x2="18" y2="5" stroke="var(--wind)" stroke-width="2.5"/><polygon points="23,5 17,1 17,9" fill="var(--wind)"/></svg>Viento</span></div>
-    <div class="cexp" id="cexp" aria-live="polite"></div>
     <p class="note" style="margin:6px 0 0">Las flechas salen de donde vienen el viento y las olas. Si empiezan en la zona azul, entran en la cala. Toca una casilla para ver otra hora.</p>
     <div id="playa-ctl">
       <p class="note" id="profnote" style="margin:8px 0 0"></p>
@@ -343,7 +342,7 @@ body.plan main,body.plan header .sub{display:none!important}
   </section>
 </div>
 <script>
-const APP_VERSION="2026-12-31h"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
+const APP_VERSION="2026-12-31i"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
 const HOURS=[7,8,9,10,11,12,13,16,20];
 const WAVE_MODELS=[["ecmwf_wam025","ECMWF"],["meteofrance_wave","Météo-France"],["ewam","DWD Europa"],["gwam","DWD global"],["ncep_gfswave025","NOAA GFS"]];
 const WIND_MODELS=[["ecmwf_ifs025","ECMWF"],["meteofrance_arome_france_hd","AROME 1,3 km"],["icon_eu","ICON-EU"],["meteofrance_arpege_europe","ARPEGE"],["gfs_seamless","GFS"]];
@@ -1186,7 +1185,7 @@ function upd3D(r){if(!V3||!r)return;const {T,grp,ex,ez,vx,vz,label}=V3;while(grp
   const wl=label(`Olas ${h.toFixed(1)} m · del ${card(dir)}`,"#0b3c5d");const lw=Math.min(30,V3.size/2-14),cl=v=>Math.max(-V3.size/2+14,Math.min(V3.size/2-14,v));wl.position.set(cl(ex+ux*lw),10,cl(ez+uz*lw)); // dentro del dibujogrp.add(wl);
   if(r.rch){const col=[0x1F8A55,0xC98A00,0xC9412F][r.rch.lv],L=10+r.rch.lv*6;grp.add(arrow(new T.Vector3(ex-vx*3,1.4,ez-vz*3),vx,vz,L,col,0.7));
     const rl=label(`Mar de fondo ${RECH_TXT[r.rch.lv]}`,"#"+col.toString(16).padStart(6,"0"));rl.position.set(ex+vx*(L+10),6,ez+vz*(L+10));grp.add(rl)}
-  $("v3dwhen").textContent=`${window._r3w||""}: olas de ${h.toFixed(1)} m del ${card(dir)} en la cala${r.rch?` · mar de fondo ${RECH_TXT[r.rch.lv]}`:""}`;
+  $("v3dwhen").textContent=window._r3w?`Hora seleccionada: ${window._r3w}`:"";
   grp.traverse(o=>{o.renderOrder=8}); // olas y mar de fondo siempre por encima del relieve, aunque lleguen por detrás de la tierra
   V3.draw()}
 function nivelFinal(p,r,date,hr){const a=aemetFor(p,date,hr);let lv=r.lv,disc=false;if(a&&a.lv!=null){if(a.lv===2&&lv<2){lv=2;disc=true}else if(a.lv===1&&lv===0){lv=1;disc=true}else if(a.lv===0&&lv===2)disc=true}return {lv,disc}}
@@ -1261,7 +1260,11 @@ function tempTxt(id,iso){const o=tempGet(id,iso);if(!o)return TEMP_ING[id]?`<br>
   let t=`<br>🌡️ <b>Agua</b> (modelo Copernicus, zona de 4 km${o.aprox?`; el modelo aún no llega a este día, dato del ${o.aprox.slice(8)}/${o.aprox.slice(5,7)}`:""}): `+o.lv.map(x=>x.dep<=2?`${fC(x.t)} °C en superficie`:`${fC(x.t)} °C a ${x.dep} m`).join(" · ")+".";
   let best=null;for(let k=1;k<o.lv.length;k++){const d=o.lv[k-1].t-o.lv[k].t;if(d>=2&&(!best||d>best.d))best={d,a:o.lv[k-1],b:o.lv[k]}}
   if(best)t+=` <b>Termoclina</b> entre ${best.a.dep} y ${best.b.dep} m: de ${fC(best.a.t)} a ${fC(best.b.t)} °C.`;
-  const f=o.fondo;t+=` Traje orientativo para ${o.depF} m: ${f>=24?"3 mm":f>=20?"5 mm":f>=16?"7 mm o semiseco":"seco, o 7 mm con capucha y chaleco"}.`;return t}
+  t+=` Traje orientativo para ${o.depF} m: ${suitTxt(o.fondo)}.`;return t}
+const suitTxt=f=>f>=24?"3 mm":f>=20?"5 mm":f>=16?"7 mm o semiseco":"seco, o 7 mm con capucha y chaleco";
+// Fila compacta de agua/traje para el resumen único de la hora (el detalle por profundidades va al técnico).
+function tempRow(id,iso){const o=tempGet(id,iso);if(!o)return TEMP_ING[id]?`<dt>Agua</dt><dd>cargando Copernicus…</dd>`:"";
+  return `<dt>Agua</dt><dd>${o.sup!=null?`${fC(o.sup)} °C sup · `:""}${fC(o.fondo)} °C a ${o.depF} m · traje ${suitTxt(o.fondo)}</dd>`}
 
 // ---------- color del agua en la orilla según la webcam (de momento Mar Menuda): una medida al día entre 11 y 15 h, compartida con el grupo ----------
 const CAMCOL={tossa:{url:"https://g0.ipcamlive.com/player/snapshot.php?alias=645df42b35714",w:2560,near:[1170,694,1682,932],far:[900,260,1500,400]}};
@@ -1408,11 +1411,11 @@ function saveForecastSnapshot(p,D,i,day,r){
   srv("/forecasts",{method:"POST",body:JSON.stringify({id,created_at:new Date().toISOString(),valid_at:valid,point_id:p.id,lead_hours:+lead.toFixed(1),entry_level:r.lv,entry_probability:r.risk?r.risk.salida:null,wave_inside_m:r.bl.he,wave_outside_m:r.bl.h,period_s:r.ref.t,direction_deg:r.ref.domD??r.ref.d,wind_kmh:r.wref.w,wind_gust_kmh:r.wref.g,visibility_min_m:ve?ve.lo:null,visibility_max_m:ve?ve.hi:null,visibility_confidence:ve?ve.conf:null,payload:{version:APP_VERSION,geo:r.geo||null,risk:r.risk,conf:r.conf,agree:r.agree,n:r.n,storm:r.storm,rech:r.rch,models:r.per.map(x=>({m:x.m,h:x.h,he:x.he,t:x.t,d:x.d,lv:x.lv})),windModels:r.W,comps:r.ref.comps||null,vis:ve?{v:ve.v,lo:ve.lo,hi:ve.hi,why:ve.why,split:ve.split,base:ve.base,radar:ve.radar}:null}})}).catch(()=>{});
 }
 function detail(D,idx){
-  const i=sel??firstFut(D,idx),day=sel==null?Math.floor(idx.indexOf(i)/HOURS.length):selDay,r=evalAt(cur,i,day);compass(r);if(!r){$("detail").innerHTML="";$("cexp").innerHTML="";return}
+  const i=sel??firstFut(D,idx),day=sel==null?Math.floor(idx.indexOf(i)/HOURS.length):selDay,r=evalAt(cur,i,day);compass(r);if(!r){$("detail").innerHTML="";$("cexp3d").innerHTML="";return}
   saveForecastSnapshot(cur,D,i,day,r);
   const date=D.times[i].slice(0,10),hr=+D.times[i].slice(11,13),dt=new Date(date+"T12:00:00"),a=aemetFor(cur,date,hr),r48=rain48(D,date),playa=cur.tipo==="playa";
   const expFull=explica(cur,r,dt,hr),ve0=visModel(cur,D,i,day);let lvD=r.lv;if(a&&a.lv!=null){if(a.lv===2&&lvD<2)lvD=2;else if(a.lv===1&&lvD===0)lvD=1}
-  $("cexp").innerHTML=`<b>${DIAS[dt.getDay()]} ${dt.getDate()}, ${hr}:00</b> · <span class="verdict ${LV[lvD]}">${LVTXT[lvD]}</span><br>🌊 ${playa?`Ola en la cala ~${r.bl.he.toFixed(1)} m`:`Ola en mar abierto ${r.bl.h.toFixed(1)} m`} · 💨 ${vientoNombre(r.wref.d)} ${Math.round(r.wref.w)} km/h del ${card(r.wref.d)}${r.storm?`<br>⛈️ <b>Tiempo:</b> tormenta prevista a esta hora.`:""}${r.windWarn?`<br>💨 <b>Ojo al viento:</b> ${esc(r.windWarn.txt)}.`:""}`+tempTxt(cur.id,D.times[i])+camTxt(cur.id);$("cexp3d").innerHTML=$("cexp").innerHTML+corrTxt(cur.id,D.times[i]);
+  $("cexp3d").innerHTML=corrTxt(cur.id,D.times[i]).replace(/^<br>/,"");
   window._r3=r;window._r3t=D.times[i];window._r3w=`${DIAS[dt.getDay()]} ${dt.getDate()}, ${hr}:00`;if(V3&&V3.id===cur.id){upd3D(r);corr3D()}
   $("detail").innerHTML=`<h2>${DIAS[dt.getDay()]} ${dt.getDate()}, ${hr}:00${sel===null?" (toca una casilla)":""}</h2>
   <div class="glance"><dl>
@@ -1422,6 +1425,7 @@ function detail(D,idx){
    ${ve0?`<dt>Visibilidad</dt><dd>${visRangeTxt(ve0)} m · ~${Math.round(ve0.split.sup)} arriba · ~${Math.round(ve0.split.fon)} abajo</dd>`:""}
    <dt>Viento</dt><dd>${vientoNombre(r.wref.d)} ${Math.round(r.wref.w)} km/h del ${card(r.wref.d)}${r.wref.g>=r.wref.w+10?` · rachas ${Math.round(r.wref.g)}`:""}</dd>
    ${playa&&r.rch?`<dt>Mar de fondo</dt><dd>${RECH_TXT[r.rch.lv]}</dd>`:""}
+   ${tempRow(cur.id,D.times[i])}
    ${r.storm?`<dt>Tiempo</dt><dd>⛈️ tormenta prevista</dd>`:""}${r.windWarn?`<dt>Ojo</dt><dd>💨 ${esc(r.windWarn.txt)}</dd>`:""}
   </dl></div>
   <details class="tech"><summary>Ver detalle técnico</summary>
@@ -1439,7 +1443,7 @@ function detail(D,idx){
    ${r.W.length>1?`<dt>Viento por modelo</dt><dd>${r.W.map(x=>`${nameOf(x.m)} ${Math.round(x.w)}`).join(" · ")}</dd>`:""}
    <dt>AEMET (${A_name()})</dt><dd>${a?`oleaje ${esc(a.txt||"–")}${a.tAgua!=null?` · agua ${a.tAgua} °C`:""}`:aemetData[cur.id]&&!aemetData[cur.id].dias[date]?"AEMET solo publica la previsión de playas a 3 días: para este día aún no hay":"sin dato"}</dd>
    ${(()=>{const w=D.wx?wxInfo(D.wx.code[i],D.wx.day[i]):null;return w?`<dt>Tiempo</dt><dd>${w.i} ${w.t}${D.wx.temp[i]!=null?` · ${Math.round(D.wx.temp[i])} °C`:""}</dd>`:""})()}
-   <dt>Temperatura del agua</dt><dd>${D.sst[i]!=null?D.sst[i].toFixed(1)+" °C":"–"}</dd>
+   <dt>Temperatura del agua</dt><dd>${D.sst[i]!=null?D.sst[i].toFixed(1)+" °C":"–"}${tempTxt(cur.id,D.times[i])}${camTxt(cur.id)}</dd>
    <dt>Lluvia 48 h previas</dt><dd>${Math.round(r48)} mm</dd>
    ${(()=>{const ve=visModel(cur,D,i,day);if(!ve)return "";const vs=ve.split;const S=SAT[cur.id];const K=visK(cur.id);return `<dt>Visibilidad estimada</dt><dd><strong>${visRangeTxt(ve)} m</strong> (entre fondo y superficie; ${ve.txt}, confianza ${ve.conf})${ve.why.length?" · "+esc(ve.why.join(", ")):""}${K.n>=3?` · ajustada con ${K.n} registros`:""}</dd><dt>Superficie / fondo</dt><dd>~${Math.round(vs.sup)} m arriba · ~${Math.round(vs.fon)} m abajo · turbidez por energía 72 h: ${vs.turb}</dd>${radarTxt(cur)}${S?`<dt>Copernicus</dt><dd>${S.diario?`KD490 ${S.diario.kd.toFixed(3)} m⁻¹ el ${S.diario.fecha.slice(8)}/${S.diario.fecha.slice(5,7)}`:"sin dato reciente (nubes)"}${` · normal en ${MESES[+date.slice(5,7)-1]}: ${climMes(cur.id,date).toFixed(3)}`}${S.modelo&&S.modelo[date]?` · previsión del modelo para este día: ${S.modelo[date].toFixed(3)}`:""}${kdBar(climMes(cur.id,date),[S.diario?{v:S.diario.kd,k:"s",l:`Satélite (medido el ${S.diario.fecha.slice(8)}/${S.diario.fecha.slice(5,7)})`}:null,S.modelo&&S.modelo[date]?{v:S.modelo[date],k:"p",l:"Previsión del modelo para este día"}:null].filter(Boolean))}</dd>`:""}`})()}
    <dt>Entrada / salida difíciles</dt><dd><strong>${Math.round(r.risk.entrada*100)} % / ${Math.round(r.risk.salida*100)} %</strong> (salida probable entre ${Math.round(r.risk.salidaLo*100)}–${Math.round(r.risk.salidaHi*100)} % según acuerdo de modelos) · ola equivalente por energía ${r.risk.heq.toFixed(2)} m</dd>
