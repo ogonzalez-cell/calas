@@ -233,8 +233,9 @@ body.plan main,body.plan header .sub{display:none!important}
     <h2 id="h-log">Logbook I.S.R.</h2>
     <p class="note">El cuaderno de inmersiones del grupo: todos vemos las de todos. Lo que anotes (condiciones, visibilidad, mar de fondo) también sirve para que la app afine sus previsiones.</p>
     <div class="row"><div><label class="note" for="lb-who">Buceador</label><select id="lb-who"></select></div></div>
-    <div class="row" style="margin-top:10px;align-items:end;gap:8px"><div><label class="note" for="pr-pt">Parte rápido · cala</label><select id="pr-pt"></select></div><div><label class="note" for="pr-vis">Visibilidad (m)</label><input type="number" id="pr-vis" min="0" max="40" inputmode="numeric" style="max-width:90px"></div><div><button type="button" class="btn" id="pr-save">Enviar parte</button></div></div>
-    <p class="note" style="margin:2px 0 0">Solo la visibilidad que has visto hoy: así la app afina la previsión de esa cala.</p>
+    <div class="row" style="margin-top:10px;align-items:end;gap:8px"><div><label class="note" for="pr-pt">Parte rápido · cala</label><select id="pr-pt"></select></div><div><label class="note" for="pr-vis">Visibilidad fondo (m)</label><input type="number" id="pr-vis" min="0" max="40" inputmode="numeric" style="max-width:90px"></div><div><label class="note" for="pr-viss">Visibilidad superficie (m)</label><input type="number" id="pr-viss" min="0" max="40" inputmode="numeric" style="max-width:90px"></div><div><button type="button" class="btn" id="pr-save">Enviar parte</button></div></div>
+    <div class="row" style="margin-top:8px;gap:8px"><div><label class="note" for="pr-entry">Entrada</label><select id="pr-entry"><option value="">Sin anotar</option><option value="0">Fácil</option><option value="1">Incómoda</option><option value="2">Difícil</option><option value="3">Abortada / no entré</option></select></div><div><label class="note" for="pr-exit">Salida</label><select id="pr-exit"><option value="">Sin anotar</option><option value="0">Fácil</option><option value="1">Incómoda</option><option value="2">Difícil</option><option value="3">Muy difícil</option></select></div><div><label class="note" for="pr-rech">Mar de fondo en la orilla</label><select id="pr-rech"><option value="">Sin anotar</option><option value="0">Bajo</option><option value="1">Medio</option><option value="2">Fuerte</option></select></div></div>
+    <p class="note" style="margin:2px 0 0">Lo que has encontrado hoy, también si has abortado: así la app afina la entrada y la visibilidad de esa cala.</p>
     <details class="adv" id="lb-new" style="margin-top:10px"><summary><b>Nueva inmersión</b></summary>
     <div class="row" style="margin-top:8px"><div><label class="note" for="lg-date">Día</label><input type="date" id="lg-date"></div><div><label class="note" for="lg-hour">Hora de entrada</label><input type="number" id="lg-hour" min="0" max="23" value="10"></div></div>
     <div class="row" style="margin-top:8px"><div><label class="note" for="lb-pt">Punto</label><select id="lb-pt"></select></div></div>
@@ -336,7 +337,7 @@ body.plan main,body.plan header .sub{display:none!important}
   </section>
 </div>
 <script>
-const APP_VERSION="2026-11-23a"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
+const APP_VERSION="2026-12-31a"; // súbelo en cada cambio: los dispositivos con una versión anterior se recargan solos
 const HOURS=[7,8,9,10,11,12,13,16,20];
 const WAVE_MODELS=[["ecmwf_wam025","ECMWF"],["meteofrance_wave","Météo-France"],["ewam","DWD Europa"],["gwam","DWD global"],["ncep_gfswave025","NOAA GFS"]];
 const WIND_MODELS=[["ecmwf_ifs025","ECMWF"],["meteofrance_arome_france_hd","AROME 1,3 km"],["icon_eu","ICON-EU"],["meteofrance_arpege_europe","ARPEGE"],["gfs_seamless","GFS"]];
@@ -1207,8 +1208,21 @@ function explica(p,r,dt,hr){
   }
   return `<b>${DIAS[dt.getDay()]} ${dt.getDate()}, ${hr}:00</b><br>💨 ${esc(lw)}<br>🌊 ${esc(lm)}${res?`<br><span class="cres">${esc(res)}</span>`:""}${r.rch?`<br>↩️ <b>Mar de fondo ${RECH_TXT[r.rch.lv]}:</b> ${rechTxt(r.rch)}`:""}${r.windWarn?`<br>💨 <b>Ojo al viento:</b> ${esc(r.windWarn.txt)}.`:""}${r.storm?`<br>⛈️ <b>Tiempo:</b> tormenta prevista a esta hora. El mar permite entrar, pero con rayos y rachas no conviene ir.`:""}`;
 }
+// Foto de la predicción para calibrar después contra lo observado. Deduplicada por punto, hora y antelación.
+const _snapSent=new Set(store.get("calas4-snap-sent",[]));
+function saveForecastSnapshot(p,D,i,day,r){
+  if(!api.pin||!API()||!r)return;
+  const valid=D.times[i],lead=(new Date(valid)-Date.now())/36e5;
+  if(lead<-3||lead>24*8)return;
+  const bucket=lead<0?"now":lead<12?"0-12":lead<36?"12-36":lead<84?"36-84":"84+";
+  const id=`${p.id}|${valid}|${bucket}|${APP_VERSION}`;
+  if(_snapSent.has(id))return;_snapSent.add(id);store.set("calas4-snap-sent",[..._snapSent].slice(-500));
+  const ve=visEstim(p,D,i,day);
+  srv("/forecasts",{method:"POST",body:JSON.stringify({id,created_at:new Date().toISOString(),valid_at:valid,point_id:p.id,lead_hours:+lead.toFixed(1),entry_level:r.lv,wave_inside_m:r.bl.he,wave_outside_m:r.bl.h,period_s:r.ref.t,direction_deg:r.ref.domD??r.ref.d,wind_kmh:r.wref.w,wind_gust_kmh:r.wref.g,visibility_min_m:ve?ve.lo:null,visibility_max_m:ve?ve.hi:null,visibility_confidence:ve?ve.conf:null,payload:{version:APP_VERSION,conf:r.conf,agree:r.agree,n:r.n,storm:r.storm,rech:r.rch,models:r.per.map(x=>({m:x.m,h:x.h,he:x.he,t:x.t,d:x.d,lv:x.lv})),windModels:r.W,comps:r.ref.comps||null,vis:ve?{v:ve.v,why:ve.why}:null}})}).catch(()=>{});
+}
 function detail(D,idx){
   const i=sel??firstFut(D,idx),day=sel==null?Math.floor(idx.indexOf(i)/HOURS.length):selDay,r=evalAt(cur,i,day);compass(r);if(!r){$("detail").innerHTML="";$("cexp").innerHTML="";return}
+  saveForecastSnapshot(cur,D,i,day,r);
   const date=D.times[i].slice(0,10),hr=+D.times[i].slice(11,13),dt=new Date(date+"T12:00:00"),a=aemetFor(cur,date,hr),r48=rain48(D,date),playa=cur.tipo==="playa";
   $("cexp").innerHTML=explica(cur,r,dt,hr)+tempTxt(cur.id,D.times[i])+camTxt(cur.id);$("cexp3d").innerHTML=$("cexp").innerHTML+corrTxt(cur.id,D.times[i]);/* con 3D, la explicación va bajo el dibujo */
   window._r3=r;window._r3t=D.times[i];window._r3w=`${DIAS[dt.getDay()]} ${dt.getDate()}, ${hr}:00`;if(V3&&V3.id===cur.id){upd3D(r);corr3D()}
@@ -1305,10 +1319,17 @@ $("lg-save").onclick=()=>{
   renderLogs();render();
 };
 // parte rápido: cala + visibilidad de hoy, con la hora actual
-$("pr-save").onclick=()=>{if(!lbWho){$("lg-msg").textContent="Elige primero tu nombre en «Buceador».";return}const v=$("pr-vis").value;if(v===""){$("lg-msg").textContent="Pon la visibilidad en metros.";return}
-  window._lbRef=null;window._lbEdit=null;$("lb-pt").value=$("pr-pt").value;$("lg-date").value=new Date().toLocaleDateString("sv-SE");$("lg-hour").value=new Date().getHours();$("lg-vis").value=v;$("lg-out").value="0";$("lb-cur").value="";$("lg-rech").value="";
-  ["lb-maxd","lb-dur","lb-temp","lb-pin","lb-pout","lb-notes"].forEach(k=>$(k).value="");$("lb-tank").value="";$("lb-buddies").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed","false"));$("lb-guide").value="";
-  $("lg-save").click();$("pr-vis").value="";$("lg-msg").textContent="Parte enviado: gracias, la previsión de esa cala ya lo tiene en cuenta."};
+$("pr-save").onclick=()=>{if(!lbWho){$("lg-msg").textContent="Elige primero tu nombre en «Buceador».";return}const v=$("pr-vis").value,vs=$("pr-viss").value,entryD=$("pr-entry").value;
+  if(v===""&&vs===""&&entryD===""){$("lg-msg").textContent="Pon la visibilidad o cómo ha sido la entrada.";return}
+  const pointId=$("pr-pt").value,now=new Date(),obs={id:newId(),point_id:pointId,observed_at:now.toISOString(),diver:lbWho,entry_difficulty:entryD===""?null:+entryD,exit_difficulty:$("pr-exit").value===""?null:+$("pr-exit").value,shore_surge:$("pr-rech").value===""?null:+$("pr-rech").value,visibility_surface_m:vs===""?null:+vs,visibility_bottom_m:v===""?null:+v};
+  if(api.pin&&API())srv("/observations",{method:"POST",body:JSON.stringify(obs)}).catch(()=>{});
+  if(v!==""&&entryD!=="3"){ // abortado no crea una inmersión ficticia en el logbook
+    window._lbRef=null;window._lbEdit=null;$("lb-pt").value=pointId;$("lg-date").value=now.toLocaleDateString("sv-SE");$("lg-hour").value=now.getHours();$("lg-vis").value=v;$("lg-out").value=entryD==="2"?"1":"0";$("lb-cur").value="";$("lg-rech").value=$("pr-rech").value;
+    ["lb-maxd","lb-dur","lb-temp","lb-pin","lb-pout","lb-notes"].forEach(k=>$(k).value="");$("lb-tank").value="";$("lb-buddies").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed","false"));$("lb-guide").value="";
+    $("lg-save").click();
+  }
+  ["pr-vis","pr-viss","pr-entry","pr-exit","pr-rech"].forEach(k=>$(k).value="");
+  $("lg-msg").textContent=entryD==="3"?"Parte de abortada enviado: es justo el dato que enseña dónde está el límite.":"Parte enviado: gracias, la previsión de esa cala ya lo tiene en cuenta."};
 $("lg-export").onclick=()=>{const b=new Blob([JSON.stringify({puntos:PUNTOS,logs},null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="registros-inmersiones.json";a.click()};
 $("lg-import").onchange=async e=>{try{const j=JSON.parse(await e.target.files[0].text());if(Array.isArray(j.logs)){j.logs.forEach(x=>{if(!x.id)x.id=newId();if(!logs.some(l=>l.id===x.id)){logs.push(x);pending.push(x)}});store.set("calas3-logs",logs);store.set("calas3-pending",pending);flushPending()}$("lg-msg").textContent=`Importados. Total: ${logs.length} registros.`;render()}catch(err){$("lg-msg").textContent="El archivo no es un export válido de esta app."}};
 

@@ -1,5 +1,5 @@
 // Worker de Cloudflare para la app de buceo.
-// Secretos: AEMET_KEY, APP_PIN. Variable: ALLOWED_ORIGIN (p. ej. https://tuusuario.github.io). KV: DATA.
+// Secretos: AEMET_KEY, APP_PIN. Variable: ALLOWED_ORIGIN (p. ej. https://tuusuario.github.io). KV: DATA. D1: DB.
 export default {
   async fetch(req, env, ctx) {
     const origin = env.ALLOWED_ORIGIN || "*";
@@ -85,6 +85,51 @@ export default {
         const res = new Response(JSON.stringify({ estado: r.status, layer, lat, lon, time, z, row, col, i, j, respuesta: body }), { status: r.ok ? 200 : 502, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "max-age=21600", ...cors } });
         if (r.ok) ctx.waitUntil(cache.put(key, res.clone()));
         return res;
+      }
+
+      // ---------- Calibración entrada/visibilidad (D1, requiere PIN) ----------
+      if (path === "/forecasts" || path === "/observations" || path === "/calibration/summary") {
+        if (!authed()) return json({ error: "PIN incorrecto" }, 401);
+        if (!env.DB) return json({ error: "Falta la base D1 con nombre DB" }, 503);
+        const num = (v, min, max) => v == null || v === "" ? null : (isFinite(+v) ? Math.max(min, Math.min(max, +v)) : null);
+        const int = (v, min, max) => { const n = num(v, min, max); return n == null ? null : Math.round(n); };
+        const str = (v, max = 120) => v == null ? null : String(v).slice(0, max);
+        if (path === "/forecasts" && req.method === "POST") {
+          const b = await req.json();
+          if (!b || !b.id || !b.point_id || !b.valid_at) return json({ error: "Predicción incompleta" }, 400);
+          const payload = JSON.stringify(b.payload || {}).slice(0, 30000);
+          await env.DB.prepare(`INSERT INTO forecast_snapshots
+            (id,created_at,valid_at,point_id,lead_hours,entry_level,entry_probability,wave_inside_m,wave_outside_m,period_s,direction_deg,wind_kmh,wind_gust_kmh,visibility_min_m,visibility_max_m,visibility_confidence,model_payload_json)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO NOTHING`).bind(
+            str(b.id, 180), str(b.created_at, 40) || new Date().toISOString(), str(b.valid_at, 40), str(b.point_id, 80),
+            num(b.lead_hours, -24, 240), int(b.entry_level, 0, 2), num(b.entry_probability, 0, 1),
+            num(b.wave_inside_m, 0, 10), num(b.wave_outside_m, 0, 15), num(b.period_s, 0, 30), num(b.direction_deg, 0, 360),
+            num(b.wind_kmh, 0, 200), num(b.wind_gust_kmh, 0, 250), num(b.visibility_min_m, 0, 60),
+            num(b.visibility_max_m, 0, 60), str(b.visibility_confidence, 30), payload).run();
+          return json({ ok: true });
+        }
+        if (path === "/observations" && req.method === "POST") {
+          const b = await req.json();
+          if (!b || !b.id || !b.point_id || !b.observed_at) return json({ error: "Observación incompleta" }, 400);
+          await env.DB.prepare(`INSERT INTO observations
+            (id,created_at,observed_at,point_id,diver,entry_difficulty,exit_difficulty,shore_surge,visibility_surface_m,visibility_bottom_m,current_level,notes,forecast_snapshot_id)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET entry_difficulty=excluded.entry_difficulty,exit_difficulty=excluded.exit_difficulty,
+              shore_surge=excluded.shore_surge,visibility_surface_m=excluded.visibility_surface_m,
+              visibility_bottom_m=excluded.visibility_bottom_m,current_level=excluded.current_level,notes=excluded.notes`).bind(
+            str(b.id, 180), new Date().toISOString(), str(b.observed_at, 40), str(b.point_id, 80), str(b.diver, 80),
+            int(b.entry_difficulty, 0, 3), int(b.exit_difficulty, 0, 3), int(b.shore_surge, 0, 2),
+            num(b.visibility_surface_m, 0, 60), num(b.visibility_bottom_m, 0, 60), int(b.current_level, 0, 3),
+            str(b.notes, 1000), str(b.forecast_snapshot_id, 180)).run();
+          return json({ ok: true });
+        }
+        if (path === "/calibration/summary" && req.method === "GET") {
+          const f = await env.DB.prepare("SELECT point_id,COUNT(*) n FROM forecast_snapshots GROUP BY point_id").all();
+          const o = await env.DB.prepare("SELECT point_id,COUNT(*) n,AVG(entry_difficulty) entry_avg,AVG(visibility_bottom_m) vis_bottom_avg FROM observations GROUP BY point_id").all();
+          return json({ forecasts: f.results || [], observations: o.results || [] });
+        }
+        return json({ error: "Método no permitido" }, 405);
       }
 
       // ---------- Datos privados (requieren PIN) ----------
