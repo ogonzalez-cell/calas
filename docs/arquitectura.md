@@ -187,3 +187,22 @@ entrada, logbook y config no cambian.
   Es modelo de zona 4 km, no medida en la cala; el traje es orientativo.
 - Contraste posible a futuro: temperatura de la boya de Cabo Begur
   (Puertos del Estado) como medida real de superficie en el detalle técnico.
+
+## Corrección de temperatura por logbook (2026-12-31j)
+- Oliver aprobó corregir la temperatura del modelo con la temperatura de fondo que
+  anota el grupo en el logbook, cala a cala.
+- Par de calibración: temperatura observada menos temperatura del modelo Copernicus
+  interpolada a la profundidad máxima de la inmersión, en la fecha del registro.
+  El modelo histórico se reconstruye pidiendo a Copernicus la fecha del registro
+  (verificado el 31-12-2026: el WMTS sirve fechas pasadas de 2026, p. ej. Sant Feliu
+  10-10-2026 y 15-08-2026; 2025 devuelve error con este dataset), así que los pares
+  históricos son utilizables sin inventarlos. Desde ahora, además, el modelo crudo se
+  guarda en `pred.tempModel` al registrar y en `payload.temp` del snapshot.
+- Sesgo por punto: media ponderada de los pares con vida media de 40 días, activación
+  desde 3 pares (como la visibilidad), cada par acotado a ±3 °C, encogimiento
+  n/(n+2) y corrección final acotada a ±2 °C. Las copias enlazadas de un compañero
+  (`ref`) no cuentan dos veces.
+- Presentación: la línea Agua del resumen y el fondo de la cuadrícula muestran la
+  temperatura corregida redondeada, el traje orientativo la usa, y el detalle técnico
+  dice con cuántas inmersiones se corrige y si el modelo iba caliente o frío. Sin
+  corrección activa, se muestra el modelo tal cual.
